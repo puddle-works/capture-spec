@@ -1,0 +1,18 @@
+manifestVersion: 1
+name: "@puddleworks/capture-spec"
+version: "2026.12.10.1"
+description: "Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches."
+repository: "https://github.com/puddle-works/capture-spec"
+license: MIT
+visibility: private
+labels:
+  - puddlerouter-recipe
+additionalFiles:
+  - README.md
+  - LICENSE
+  - capture-spec.app-definition.json
+models:
+  - capture_spec.ts
+workflows:
+  - workflow-capture-spec.yaml
+  - workflow-capture-spec-recipe.yaml

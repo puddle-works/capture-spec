@@ -1,0 +1,35 @@
+id: 3ca869d0-c056-4647-99ee-3807dacf4b07
+name: "@puddleworks/capture-spec-recipe"
+description: "Answer the phrases agreed for capture-spec."
+version: 1
+tags:
+  maxReruns: "3"
+  maxWallClock: "1m"
+  puddlerouterRecipe: '{"id":"capture-spec","extension":"@puddleworks/capture-spec","pattern":"^check spec for (\\d{1,6})(?: ?[?.!]+)?$","dataName":"result","inputs":{"number":{"capture":1,"as":"int"}},"each":{"path":"items","line":"{TODO_field_of_each_item}"},"template":"The agreed spec version and hash, who agreed it and when, and one line per configured folder: the copy matches, differs (naming its version) or is missing.\n{lines}","empty":"That request has no agreed spec.","source":{"url":"http://127.0.0.1:3002/requests/64c9ac1c-9794-415b-a110-679c27fc6d07","version":1}}'
+
+inputs:
+  type: object
+  properties:
+    number:
+      type: integer
+      description: "The Capture request number to check."
+  required:
+    - number
+
+jobs:
+  - name: main
+    description: "Run capture-spec once for a phrase agreed for it."
+    dependsOn: []
+    weight: 0
+    steps:
+      - name: run
+        description: "The agreed spec version and hash, who agreed it and when, and one line per configured folder: the copy matches, differs (naming its version) or is missing."
+        dependsOn: []
+        weight: 0
+        allowFailure: false
+        task:
+          type: model_method
+          modelIdOrName: capture-spec-model
+          methodName: run
+          inputs:
+            number: ${{ inputs.number }}

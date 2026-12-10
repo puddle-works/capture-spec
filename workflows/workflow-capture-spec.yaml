@@ -1,0 +1,35 @@
+id: 4bf8ab4d-2c2c-4906-ae19-95e59913ab69
+name: "@puddleworks/capture-spec"
+description: "Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches."
+version: 1
+tags:
+  puddle: "true"
+  maxReruns: "5"
+  maxWallClock: "30m"
+
+inputs:
+  type: object
+  properties:
+    number:
+      type: integer
+      description: "The Capture request number to check."
+  required:
+    - number
+
+jobs:
+  - name: main
+    description: "Run capture-spec once with the user's inputs."
+    dependsOn: []
+    weight: 0
+    steps:
+      - name: run
+        description: "The agreed spec version and hash, who agreed it and when, and one line per configured folder: the copy matches, differs (naming its version) or is missing."
+        dependsOn: []
+        weight: 0
+        allowFailure: false
+        task:
+          type: model_method
+          modelIdOrName: capture-spec-model
+          methodName: run
+          inputs:
+            number: ${{ inputs.number }}
