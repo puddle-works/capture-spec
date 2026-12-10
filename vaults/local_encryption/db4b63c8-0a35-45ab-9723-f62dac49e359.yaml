@@ -1,0 +1,6 @@
+id: db4b63c8-0a35-45ab-9723-f62dac49e359
+name: default
+type: local_encryption
+config:
+  auto_generate: true
+createdAt: '2026-12-10T15:29:29.953Z'
