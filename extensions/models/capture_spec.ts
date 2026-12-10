@@ -271,7 +271,9 @@ export async function run(
   }
   const agreedVersion = specification.version;
   const agreedHash = agreement.specHash;
-  const status = typeof request.status === "string" ? request.status : undefined;
+  const status = typeof request.status === "string"
+    ? request.status
+    : undefined;
   const agreedBy = typeof agreement.agreedBy?.name === "string"
     ? agreement.agreedBy.name
     : "";
@@ -286,12 +288,15 @@ export async function run(
     specHash: agreedHash,
     agreedBy,
     agreedAt,
-    line: `#${args.number} is at agreed version ${agreedVersion}, hash ${agreedHash}, agreed by ${agreedBy} on ${agreedAt}${
-      status === undefined ? "" : `, status: ${status}`
-    }.`,
+    line:
+      `#${args.number} is at agreed version ${agreedVersion}, hash ${agreedHash}, agreed by ${agreedBy} on ${agreedAt}${
+        status === undefined ? "" : `, status: ${status}`
+      }.`,
   }];
   for (const folder of folders(settings.specDirs)) {
-    const path = `${folder.replace(/\/+$/, "")}/${args.number}.outcome-spec.json`;
+    const path = `${
+      folder.replace(/\/+$/, "")
+    }/${args.number}.outcome-spec.json`;
     items.push(
       await copyItem(args.number, folder, path, agreedVersion, agreedHash),
     );
@@ -334,9 +339,7 @@ export const model = {
       execute: async (args: RunArgs, context: MethodContext) => {
         const reader = context.readModelData;
         behaviour.useReader((modelName, specName) =>
-          reader
-            ? reader(modelName, specName)
-            : Promise.resolve([])
+          reader ? reader(modelName, specName) : Promise.resolve([])
         );
         const items = await behaviour.run(args, context.globalArgs);
         const result: Result = { args, items, ranAt: new Date().toISOString() };
