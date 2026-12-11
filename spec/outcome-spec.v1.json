@@ -1,0 +1,100 @@
+{
+  "format": "puddleworks.dev/outcome-spec/v1",
+  "request": {
+    "id": "64c9ac1c-9794-415b-a110-679c27fc6d07",
+    "title": "Look up and verify Capture outcome specs",
+    "initialDescription": "Resolve request numbers to specification versions and hashes, and compare repo copies against the agreed specHash.\n\nDredge found this in 2 agent sessions (Amp) and suggests a report named @puddleworks/capture-spec. Scores out of 10: swampability 8, fun 5.5, enterprisiness 6.5. The hash audit needs the same agreed specification lookup..\n\nAmp (2):\n- https://ampcode.com/threads/T-01a1d10d-9d29-7702-a4f4-2544c4a76ca4\n- https://ampcode.com/threads/T-01a22bf7-35dd-73b0-ad4c-ff692ff58cf0",
+    "currentProcess": "Done by hand in Amp sessions today. Commands seen:\n- swamp data query 'modelName == \"capture\" && dataName == \"outcomeSpec\"' --limit 1 --json\n- swamp data query 'modelName == \"capture\" && isLatest' --select 'specName' --json\n- swamp data query 'modelName == \"capture\" && specName == \"request\" && isLatest && attributes.number in [11, 77, 78]' --select '{\"number\": attributes.number, \"id\": attributes.id, \"status\": attributes.status, \"title\": attributes.title}' --json\n- swamp data query 'modelName == \"capture\" && specName == \"outcomeSpec\" && isLatest' --select '{\"name\": name, \"id\": attributes.request.id, \"url\": attributes.request.url, \"specVersion\": attributes.specification.version, \"specHash\": attributes.agreement.specHash, \"exportedAt\": attributes.exportedAt}' -…\n- cd /tmp && for r in stale-repos merged-cleanup aerospace obsidian-task-scan; do rm -rf /tmp/app-$r; git clone -q --depth 1 https://github.com/puddle-works/$r /tmp/app-$r 2>/dev/null; done; ls /tmp/app-*/spec/ 2>/dev/null; cd ~/workspace/repo; export PATH=$HOME/.local/bin:$PATH; deno run -A…\n- deno run -A .amp/in/orb-backup/copycheck.ts extensions/lib/testdata/outcome-spec.stale-repos.v1.json; deno run -A .amp/in/orb-backup/copycheck.ts docs/contracts/outcome-spec.v1.example.json",
+    "url": "http://127.0.0.1:3002/requests/64c9ac1c-9794-415b-a110-679c27fc6d07"
+  },
+  "specification": {
+    "version": 1,
+    "problemStatement": "To check that the outcome spec a build uses is the one that was agreed, I look up the request's agreed version and specHash with several data queries and compare it by hand with the copy in builder-workbench specs/.",
+    "desiredOutcome": "A swamp report or behavior, @puddleworks/capture-spec, that for a request number answers its agreed specification version, specHash, who agreed and when, and whether each copy of that spec in the repos it is told about (builder-workbench specs/ by default) matches the agreed hash. A recipe answers \"check spec for 140\" without calling a model.",
+    "scope": {
+      "in": [
+        "A request number, resolved in the desk's Capture to its latest outcome-spec record",
+        "The agreed version, specHash, agreeing person and date",
+        "Copies named <number>.outcome-spec.json in a list of directories set once (default ~/dev/builder-workbench/specs), each reported as matching, different (with its version) or missing",
+        "Hashing copies the same way Capture computes specHash"
+      ],
+      "out": [
+        "Copying or updating spec files",
+        "Changing any request or agreement",
+        "Cloning repos to find copies"
+      ]
+    },
+    "constraints": [
+      "Read-only on Capture and on the spec directories",
+      "Answered without calling any model"
+    ],
+    "assumptions": [
+      "Capture is installed in the desk"
+    ],
+    "acceptanceCriteria": [
+      {
+        "id": "AC1",
+        "text": "Asked \"check spec for 140\", it answers #140's agreed version, specHash and agreement, and whether builder-workbench/specs/140.outcome-spec.json matches"
+      },
+      {
+        "id": "AC2",
+        "text": "A copy at an older version is reported as different, naming both versions"
+      },
+      {
+        "id": "AC3",
+        "text": "A request with no agreed spec is answered \"That request has no agreed spec.\""
+      },
+      {
+        "id": "AC4",
+        "text": "A missing copy is reported as missing, not as an error"
+      },
+      {
+        "id": "AC5",
+        "text": "It changes no file and no request"
+      }
+    ],
+    "recipe": {
+      "examples": [
+        {
+          "phrase": "check spec for 140",
+          "answer": "#140's agreed specification version, specHash, who agreed and when, and whether each copy in builder-workbench specs/ matches."
+        },
+        {
+          "phrase": "check spec for 28",
+          "answer": "The same for #28."
+        }
+      ],
+      "pieces": [
+        {
+          "name": "number",
+          "shape": "int"
+        }
+      ],
+      "whenEmpty": "That request has no agreed spec.",
+      "candidateExtensions": [
+        "@puddleworks/capture"
+      ]
+    },
+    "effects": {
+      "kind": "read",
+      "changes": []
+    }
+  },
+  "agreement": {
+    "agreedBy": {
+      "name": "Mark Ellens",
+      "email": ""
+    },
+    "agreedAt": "2026-11-30T16:36:09.808Z",
+    "specHash": "49df04c969fd264fdf05d97431893e1b0ce1f77f2102bf2b2a2b3fabd1762185"
+  },
+  "participants": [
+    {
+      "role": "outcome_owner",
+      "name": "Mark Ellens",
+      "email": ""
+    }
+  ],
+  "openQuestions": [],
+  "exportedAt": "2026-12-10T13:09:13.533Z"
+}

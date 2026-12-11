@@ -1,12 +1,19 @@
 manifestVersion: 1
-name: "@puddleworks/puddle-template"
-version: "2026.10.26.1"
-description: "Placeholder extension from the puddle template. Replaced by the puddle's own."
+name: "@puddleworks/capture-spec"
+version: "2026.12.10.1"
+description: "Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches."
+repository: "https://github.com/puddle-works/capture-spec"
+license: MIT
 visibility: private
+labels:
+  - puddlerouter-recipe
+  - effects-read
 additionalFiles:
   - README.md
   - LICENSE
+  - capture-spec.app-definition.json
 models:
-  - example.ts
+  - capture_spec.ts
 workflows:
-  - workflow-example.yaml
+  - workflow-capture-spec.yaml
+  - workflow-capture-spec-recipe.yaml

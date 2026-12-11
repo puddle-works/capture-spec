@@ -1,0 +1,17 @@
+{"extension":"@puddleworks/capture-spec","version":"2026.12.10.1","reviewedAt":"2026-12-11T13:20:15Z","dimensions":[
+{"id":"credentials-secrets","verdict":"pass","note":"No secrets, vault reads or sensitive settings. specDirs is the only setting (sensitive: false). The CI secrets belong to the template's publish job and are not app settings."},
+{"id":"logging-quality","verdict":"pass","note":"Nothing is logged. The answer lines hold only paths, versions, hashes, agreedBy name/date and file-read error messages."},
+{"id":"error-handling","verdict":"pass","note":"NotFound gives missing. Other read errors, bad JSON and no specification give unreadable, with the reason. A missing request, outcomeSpec or agreement gives no items (the agreed empty text). With no readModelData, the result is empty rather than a crash."},
+{"id":"testing-completeness","verdict":"pass","note":"19 tests pass at the commit, run from a git archive. AC1-AC5 each have tests. The #140 fixture's hash is the real agreed hash (recomputed independently). Low CS-3: no test checks the recipe pattern against the agreed phrases; I checked it by hand."},
+{"id":"idempotency-resilience","verdict":"pass","note":"It is read-only. A rerun gives the same answer for the same data and writes a new version of its own result."},
+{"id":"api-contracts","verdict":"pass","note":"The only input is number (int, required), as the spec names it. The tag's dataName is result and each.path is items, with {line} on ItemSchema.line, and empty is the agreed whenEmpty. The workflows pass number to capture-spec-model. Low CS-1: the spec's default for specDirs is neither applied nor shown in the README."},
+{"id":"resource-management","verdict":"pass","note":"It only uses Deno.readTextFile, so no handles stay open. It has no network or subprocess use."},
+{"id":"published-surface-hygiene","verdict":"pass","note":"The manifest ships capture_spec.ts, both workflows, README, LICENSE and the app definition, and testdata is not shipped. The labels are puddlerouter-recipe and effects-read. The quality evidence for this commit passed (87%)."},
+{"id":"schema-strictness","verdict":"pass","note":"number is z.number().int(). copyStatus is an enum and kind is agreement|copy. ResultSchema types the items, and ranAt is an ISO datetime."},
+{"id":"lifetime-gc","verdict":"pass","note":"The result resource has an infinite lifetime with garbageCollection 20, which suits a small answer kept for the recipe."},
+{"id":"crud-completeness","verdict":"na","note":"It has one read-only run method and manages no resource."},
+{"id":"preflight-checks","verdict":"na","note":"It has no checks and nothing to guard, since it changes nothing outside its own result."},
+{"id":"instance-names","verdict":"pass","note":"It writes the one resource result/result. The workflows run capture-spec-model, as the README's create command names it."},
+{"id":"data-access","verdict":"pass","note":"Capture is read only through context.readModelData('capture', 'request'|'outcomeSpec'), which returns the latest version of each item. In the desk, records are named outcome-spec-<request id> and requests carry number, id and status. Capture writes outcomeSpec on agreeing, so no record means no agreed spec."},
+{"id":"version-upgrades","verdict":"na","note":"This is the first version and nothing has been published yet. model.version equals the manifest's 2026.12.10.1."}
+]}

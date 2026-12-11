@@ -1,0 +1,46 @@
+{
+  "criteria": [
+    {
+      "id": "AC1",
+      "tests": [
+        "AC1: a matching copy reports the agreed version, hash, agreement and the match",
+        "the agreement line carries the request's status",
+        "several configured folders each get a line",
+        "a leading ~ in a folder expands to HOME"
+      ],
+      "manual": {
+        "check": "At ed91ae1684142e3c61c1bfae193f3fec734bd768 (git archive), run({number:140}) was called with readModelData fed the desk's latest Capture request (430) and outcomeSpec (97) records and specDirs '~/dev/builder-workbench/specs, /nonexistent'. It gave '#140 is at agreed version 3, hash 74a0dda1ea09aa5a00e58862f53f27d17f7171119058eea8984dd952c8f9933b, agreed by Mark Ellens on 2026-11-29T20:40:57.330Z, status: building.', then '.../builder-workbench/specs/140.outcome-spec.json: matches (version 3).' and '/nonexistent/140.outcome-spec.json: missing.' The tag's pattern captures 140 from 'check spec for 140' and 28 from 'check spec for 28'. The real router was not run.",
+        "by": "independent reviewer",
+        "passed": true
+      }
+    },
+    {
+      "id": "AC2",
+      "tests": [
+        "AC2: a copy at an older version is different, naming both versions",
+        "the agreed version with different content says the content differs, not the version"
+      ]
+    },
+    {
+      "id": "AC3",
+      "tests": [
+        "AC3: a request with no agreed spec gives no items, and the recipe empty is agreed",
+        "an unknown request number gives no items"
+      ]
+    },
+    {
+      "id": "AC4",
+      "tests": [
+        "AC4: a missing copy is reported missing, not as an error",
+        "several configured folders each get a line",
+        "a copy that cannot be parsed is reported unreadable, with the agreement intact"
+      ]
+    },
+    {
+      "id": "AC5",
+      "tests": [
+        "AC5: a run changes no file and no Capture record"
+      ]
+    }
+  ]
+}

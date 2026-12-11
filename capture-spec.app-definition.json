@@ -1,0 +1,13 @@
+{
+  "apiVersion": "puddleworks.dev/app-definition/v1",
+  "kind": "AppDefinition",
+  "extension": "@puddleworks/capture-spec",
+  "workflow": "@puddleworks/capture-spec",
+  "settings": [
+    {
+      "name": "specDirs",
+      "description": "Comma-separated folders holding <number>.outcome-spec.json copies; default ~/dev/builder-workbench/specs",
+      "sensitive": false
+    }
+  ]
+}

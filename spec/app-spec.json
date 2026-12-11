@@ -1,0 +1,59 @@
+{
+  "apiVersion": "puddleworks.dev/app-spec/v1",
+  "kind": "AppSpec",
+  "name": "capture-spec",
+  "title": "Look up and verify Capture outcome specs",
+  "specification": {
+    "purpose": "Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches.",
+    "inputs": [
+      {
+        "name": "number",
+        "type": "integer",
+        "description": "The Capture request number to check.",
+        "required": true
+      }
+    ],
+    "output": "The agreed spec version and hash, who agreed it and when, and one line per configured folder: the copy matches, differs (naming its version) or is missing.",
+    "outOfScope": [
+      "Copying or updating spec files",
+      "Changing any request or agreement",
+      "Cloning repos to find copies"
+    ],
+    "settings": [
+      {
+        "name": "specDirs",
+        "description": "Comma-separated folders holding <number>.outcome-spec.json copies; default ~/dev/builder-workbench/specs",
+        "sensitive": false
+      }
+    ],
+    "recipe": {
+      "examples": [
+        {
+          "phrase": "check spec for 140",
+          "answer": "#140's agreed specification version, specHash, who agreed and when, and whether each copy in builder-workbench specs/ matches."
+        },
+        {
+          "phrase": "check spec for 28",
+          "answer": "The same for #28."
+        }
+      ],
+      "pieces": [
+        {
+          "name": "number",
+          "shape": "int"
+        }
+      ],
+      "whenEmpty": "That request has no agreed spec."
+    },
+    "recordedBy": "Mark Ellens",
+    "recordedAt": "2026-11-30T16:36:09.808Z"
+  },
+  "delivery": {
+    "method": "packaged_script"
+  },
+  "source": {
+    "url": "http://127.0.0.1:3002/requests/64c9ac1c-9794-415b-a110-679c27fc6d07",
+    "version": 1,
+    "specHash": "49df04c969fd264fdf05d97431893e1b0ce1f77f2102bf2b2a2b3fabd1762185"
+  }
+}
