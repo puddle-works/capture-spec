@@ -119,7 +119,9 @@ function fakeCapture(records: {
   const read = (model: string, spec?: string) => {
     calls.push([model, spec]);
     if (spec === "request") return Promise.resolve(records.request ?? []);
-    if (spec === "outcomeSpec") return Promise.resolve(records.outcomeSpec ?? []);
+    if (spec === "outcomeSpec") {
+      return Promise.resolve(records.outcomeSpec ?? []);
+    }
     return Promise.resolve([]);
   };
   return { read, calls };
@@ -152,7 +154,8 @@ Deno.test("AC1: a matching copy reports the agreed version, hash, agreement and 
     await writeCopy(dir, 140, {
       specification: AGREED_140.specification,
     });
-    const items = (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
+    const items =
+      (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
     assert(items.length === 2, `expected 2 items, got ${items.length}`);
     assertStringIncludes(items[0].line, "version 3");
     assertStringIncludes(
@@ -181,7 +184,8 @@ Deno.test("AC2: a copy at an older version is different, naming both versions", 
     older.version = 2;
     older.desiredOutcome = `${older.desiredOutcome} Changed since.`;
     await writeCopy(dir, 140, { specification: older });
-    const items = (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
+    const items =
+      (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
     assertStringIncludes(items[1].line, "different");
     assertStringIncludes(items[1].line, "copy version 2");
     assertStringIncludes(items[1].line, "agreed version 3");
@@ -216,7 +220,8 @@ Deno.test("AC4: a missing copy is reported missing, not as an error", async () =
       outcomeSpec: [SPEC_140],
     });
     behaviour.useReader(fake.read);
-    const items = (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
+    const items =
+      (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
     assert(items.length === 2, `expected 2 items, got ${items.length}`);
     assertStringIncludes(items[1].line, "missing");
   });
@@ -264,7 +269,8 @@ Deno.test("the agreement line carries the request's status", async () => {
       outcomeSpec: [SPEC_140],
     });
     behaviour.useReader(fake.read);
-    const items = (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
+    const items =
+      (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
     assertEquals(items[0].status, "building");
     assertStringIncludes(items[0].line, "status: building");
   });
@@ -278,7 +284,8 @@ Deno.test("a copy that cannot be parsed is reported unreadable, with the agreeme
     });
     behaviour.useReader(fake.read);
     await Deno.writeTextFile(`${dir}/140.outcome-spec.json`, "{");
-    const items = (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
+    const items =
+      (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
     assert(items.length === 2, `expected 2 items, got ${items.length}`);
     assertStringIncludes(items[0].line, "version 3");
     assertStringIncludes(items[1].line, "unreadable");
@@ -295,9 +302,13 @@ Deno.test("the agreed version with different content says the content differs, n
     const edited = structuredClone(AGREED_140.specification);
     edited.desiredOutcome = `${edited.desiredOutcome} Edited by hand.`;
     await writeCopy(dir, 140, { specification: edited });
-    const items = (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
+    const items =
+      (await behaviour.run({ number: 140 }, settings(dir))) as Item[];
     assertStringIncludes(items[1].line, "different");
-    assertStringIncludes(items[1].line, "content does not match the agreed hash");
+    assertStringIncludes(
+      items[1].line,
+      "content does not match the agreed hash",
+    );
   });
 });
 
@@ -332,7 +343,8 @@ Deno.test("a leading ~ in a folder expands to HOME", async () => {
     });
     behaviour.useReader(fake.read);
     await writeCopy(dir, 140, { specification: AGREED_140.specification });
-    const items = (await behaviour.run({ number: 140 }, settings("~"))) as Item[];
+    const items =
+      (await behaviour.run({ number: 140 }, settings("~"))) as Item[];
     assertStringIncludes(items[1].line, `${dir}/140.outcome-spec.json`);
     assertStringIncludes(items[1].line, "matches");
   } finally {
