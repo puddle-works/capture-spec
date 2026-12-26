@@ -29,5 +29,6 @@ agreed", since there is no agreed spec to compare with.
 - A named version that the request doesn't have stops the run with the reason
   and stores nothing.
 - Because a request with no agreement still gets its latest version's hash, a
-  proposal can be checked before it is agreed. This answers issue #3 (option a)
-  without changing what `run` returns.
+  proposal can be checked with `verify` before it is agreed. That covers the
+  check issue #3 asks for, but `run` still returns no items for a proposed spec,
+  so issue #3 stays open.

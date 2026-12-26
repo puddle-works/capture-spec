@@ -1,6 +1,6 @@
 # Look up and verify Capture outcome specs
 
-Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches.
+Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches. Check a spec's hash again from Capture or a file (`verify`), and list the fields a repository's copy at a commit changes (`diff`).
 
 ## For the user
 
@@ -72,7 +72,9 @@ An identical copy answers `<commit>:<path>: no differences from #762 version
 item inserted in the middle of a list shows every later item as changed.
 
 `verify` and `diff` stop with the reason, and store nothing, when the
-request, the version, the file, the commit or the path doesn't exist. What
+request, the version, the file, the commit or the path doesn't exist, or
+when `repo` is a plain folder inside a repository rather than the
+repository itself. What
 they store holds hashes, field paths and spec text only: never the names or
 emails of the people on a request or an outcome-spec document.
 

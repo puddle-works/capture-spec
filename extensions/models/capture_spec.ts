@@ -472,8 +472,10 @@ function specFromText(text: string): Record<string, unknown> | string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (error) {
-    return reason(error);
+  } catch {
+    // A fixed reason: the parser's own message quotes the text around where
+    // it stopped, which can be part of someone's name.
+    return "not valid JSON";
   }
   if (!isObject(parsed)) return "not a JSON object";
   const spec = Object.hasOwn(parsed, "specification") ||
@@ -621,16 +623,29 @@ function differences(
   }
 }
 
-/** Run git read-only in a repository; the output, or why it failed. */
+/**
+ * Run git read-only in a repository; the output, or why it failed. git may
+ * not look above `ceiling` for a repository, so a plain folder inside one is
+ * not read as that repository, and no GIT_DIR or other git setting from the
+ * caller's environment reaches it.
+ */
 async function gitRead(
   repo: string,
+  ceiling: string,
   args: string[],
 ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const home = Deno.env.get("HOME");
   let out: Deno.CommandOutput;
   try {
     out = await new Deno.Command("git", {
       args,
       cwd: repo,
+      clearEnv: true,
+      env: {
+        PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin",
+        ...(home === undefined ? {} : { HOME: home }),
+        GIT_CEILING_DIRECTORIES: ceiling,
+      },
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
@@ -646,7 +661,15 @@ async function gitRead(
 
 /** The copy's text at a commit, read with git show. Throws with the reason. */
 async function copyAt(args: DiffArgs): Promise<string> {
-  const exists = await gitRead(args.repo, [
+  let real: string;
+  try {
+    real = await Deno.realPath(args.repo);
+  } catch (error) {
+    throw new Error(`${args.repo}: ${reason(error)}`);
+  }
+  // The folder above the repository: git stops there.
+  const ceiling = real.slice(0, real.lastIndexOf("/")) || "/";
+  const exists = await gitRead(args.repo, ceiling, [
     "rev-parse",
     "--verify",
     "--quiet",
@@ -659,7 +682,7 @@ async function copyAt(args: DiffArgs): Promise<string> {
         : `${args.repo}: cannot read commit ${args.commit} (${exists.error}).`,
     );
   }
-  const copy = await gitRead(args.repo, [
+  const copy = await gitRead(args.repo, ceiling, [
     "show",
     "--no-textconv",
     `${args.commit}:${args.path}`,

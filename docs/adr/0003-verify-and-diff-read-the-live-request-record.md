@@ -19,8 +19,8 @@ failures.
 - **The live spec is Capture's `request` record.** Capture keeps every version
   under `specifications` and every agreement under `agreements` there, so a
   named version can be found. The `outcomeSpec` record that `run` reads holds
-  only the latest export. `agreedBy` in that record is a user ID, and `verify`
-  and `diff` never copy it.
+  only the latest export. `agreedBy` in that record is a name and email; in the
+  request record it is a user ID. `verify` and `diff` copy neither.
 - **The hash is Capture's own rule:** SHA-256 of the content as JSON with object
   keys sorted at every depth and no spaces, without `version` and
   `changeSummary`. Non-ASCII text is kept as it is, as `JSON.stringify` writes
@@ -31,12 +31,17 @@ failures.
   commit. Each error names what was missing.
 - **Content that can't be used is a verdict.** A file or copy that isn't JSON,
   isn't an object, or holds no specification is answered "unreadable" with the
-  reason.
+  reason. For text that isn't JSON the reason is always "not valid JSON": the
+  parser's own message quotes part of the text, which could be a name.
 - **The copy is read with `git show --no-textconv <commit>:<path>`,** after
   `git rev-parse --verify --quiet <commit>^{commit}` tells an unknown commit
   from a missing path. Only full 40- or 64-character lowercase commit IDs are
   accepted, so a branch name or short ID can't silently point somewhere else.
-  git runs only in the given repository and reads only.
+  git runs only in the given repository and reads only. It runs with only PATH
+  and HOME from the caller's environment, and with GIT_CEILING_DIRECTORIES set
+  to the folder above the repository, so a plain folder inside a repository is
+  refused rather than read as that repository, and no GIT_DIR from the caller
+  can point it elsewhere.
 - **Fields are matched by key in objects and by position in lists.** A value
   whose type differs is listed at its own path. Paths read like
   `acceptanceCriteria[1].text` and `scope.in[5]`. Each value is stored as its

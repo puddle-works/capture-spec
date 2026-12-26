@@ -313,6 +313,32 @@ Deno.test("T762-2: the latest agreed version is the default; a named one is used
   assertEquals(named.computedHash, hashV2);
 });
 
+Deno.test("T762-2: a newer proposed version doesn't move the default off the latest agreed one", async () => {
+  const proposed = contentV3();
+  proposed.desiredOutcome = "Proposed after version 3 was agreed.";
+  useCapture([requestRecord({
+    status: "ready_for_agreement",
+    specifications: [
+      { version: 3, status: "agreed", content: contentV3() },
+      { version: 4, status: "proposed", content: proposed },
+    ],
+  })]);
+  const [item] = await behaviour.verify({ number: 140 });
+  assertEquals(item.version, 3);
+  assertEquals(item.verdict, "match");
+  assertEquals(item.computedHash, HASH_V3);
+  await withTempDir(async (dir) => {
+    const commit = await repoWith(dir, "c.json", JSON.stringify(contentV3()));
+    const items = await behaviour.diff({
+      number: 140,
+      repo: dir,
+      commit,
+      path: "c.json",
+    });
+    assertEquals(items.map((i) => [i.kind, i.version]), [["same", 3]]);
+  });
+});
+
 Deno.test("the latest agreement wins even when agreements are listed out of order", async () => {
   const hashV2 = await hashOf(contentV2());
   useCapture([requestRecord({
@@ -490,6 +516,11 @@ Deno.test("AC3: one changed criterion text and one added scope item list exactly
     const index = copy.specification.scope.in.length - 1;
     const path = "specs/140.outcome-spec.json";
     const commit = await repoWith(dir, path, JSON.stringify(copy, null, 2));
+    // A later commit puts the agreed spec back: diff must read the commit
+    // it was given, not the newest one.
+    await Deno.writeTextFile(`${dir}/${path}`, JSON.stringify(DOC_140));
+    await git(dir, "commit", "-q", "--no-verify", "-am", "agreed again");
+    assert((await git(dir, "rev-parse", "HEAD")) !== commit);
     const items = await behaviour.diff({
       number: 140,
       repo: dir,
@@ -629,6 +660,65 @@ Deno.test("diff of a copy that is not JSON is unreadable, with the reason", asyn
     });
     assertEquals(items.map((i) => i.kind), ["unreadable"]);
     assertStringIncludes(items[0].line, "unreadable");
+  });
+});
+
+Deno.test("a broken file's text never reaches verify's or diff's record", async () => {
+  await withTempDir(async (dir) => {
+    // Cut off mid-document, right after a name: the parser's own message
+    // would quote the text around where it stopped.
+    const broken = '{"participants":[{"name":"Robin Sample","email":"robin@ex';
+    const file = `${dir}/broken.json`;
+    await Deno.writeTextFile(file, broken);
+    const commit = await repoWith(dir, "c.json", broken);
+    const { writes, ctx } = context();
+    await model.methods.verify.execute({ number: 140, file }, ctx);
+    await model.methods.diff.execute(
+      { number: 140, repo: dir, commit, path: "c.json" },
+      ctx,
+    );
+    assertEquals(writes.length, 2);
+    const items = writes.map((w) =>
+      (w.data.items as Array<{ reason?: string }>)[0]
+    );
+    assertEquals(items.map((i) => i.reason), [
+      "not valid JSON",
+      "not valid JSON",
+    ]);
+    for (const write of writes) {
+      const text = JSON.stringify(write.data);
+      for (const word of ["Robin", "Sample", "robin@", "@ex"]) {
+        assert(
+          !text.includes(word),
+          `${word} reached the ${write.specName} record`,
+        );
+      }
+    }
+  });
+});
+
+Deno.test("a plain folder inside a repository is not taken for that repository", async () => {
+  await withTempDir(async (dir) => {
+    const commit = await repoWith(dir, "c.json", JSON.stringify(contentV3()));
+    await Deno.mkdir(`${dir}/sub`);
+    const { writes, ctx } = context();
+    const error = await assertRejects(() =>
+      model.methods.diff.execute(
+        { number: 140, repo: `${dir}/sub`, commit, path: "c.json" },
+        ctx,
+      )
+    );
+    assertStringIncludes((error as Error).message, `${dir}/sub`);
+    assertEquals(writes, []);
+    // The repository's own top folder still works.
+    useCapture([requestRecord()]);
+    const items = await behaviour.diff({
+      number: 140,
+      repo: dir,
+      commit,
+      path: "c.json",
+    });
+    assertEquals(items.map((i) => i.kind), ["same"]);
   });
 });
 
