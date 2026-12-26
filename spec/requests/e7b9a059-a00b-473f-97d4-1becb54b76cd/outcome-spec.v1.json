@@ -1,0 +1,80 @@
+{
+  "kind": "app",
+  "problemStatement": "Checking that a spec copy is still the agreed one is done by hand: recomputing the canonical SHA-256 of a Capture spec with jq and shasum, and diffing a repo's committed copy against the live agreed spec field by field. @puddleworks/capture-spec answers the agreed version and stored hash and whether configured copies match, but it trusts the stored hash and can't say which fields differ.",
+  "desiredOutcome": "A new version of @puddleworks/capture-spec that recomputes the canonical SHA-256 of a request's agreed spec from the live record, or of a spec file, and compares it with the agreed hash; and, for a copy in a repo at a full commit ID, lists each field that differs from the live agreed spec.",
+  "scope": {
+    "in": [
+      "One request per run, by number, at its latest agreed version or a named one",
+      "Recompute: SHA-256 of the spec content as JSON with keys sorted at every depth and no spaces, Capture's own rule, for the live record and for a given file",
+      "Files may be a bare specification object or an outcome-spec/v1 document, whose specification part is hashed",
+      "Diff: the copy read with git show at a full commit ID, compared with the live agreed spec, giving each differing field's path and both values",
+      "Verdicts: match, mismatch (with both hashes), not agreed, or unreadable with the reason"
+    ],
+    "out": [
+      "Changing Capture or any copy",
+      "Agreeing or revising specs"
+    ]
+  },
+  "constraints": [
+    "Read-only",
+    "Records hold hashes, field paths and spec text only: names and emails from an outcome-spec document are never copied into a record",
+    "Answered without calling any model",
+    "The package's README explains in plain language what it is for and how to use it, and significant decisions are recorded as ADRs in docs/adr/NNNN-title.md with Status, Context, Decision and Consequences; both are brought up to date in this version"
+  ],
+  "assumptions": [
+    "Recommended choice T762-1 (a): accept both bare specification files and outcome-spec/v1 documents",
+    "Recommended choice T762-2 (a): the latest agreed version is the default"
+  ],
+  "acceptanceCriteria": [
+    {
+      "id": "AC1",
+      "text": "For a stand-in request whose stored agreement hash equals its content's recomputed hash, the verdict is match, with the hash"
+    },
+    {
+      "id": "AC2",
+      "text": "For a stand-in whose stored hash differs from its content, the verdict is mismatch, naming both hashes"
+    },
+    {
+      "id": "AC3",
+      "text": "A copy at a commit with one acceptance criterion's text changed and one scope item added lists exactly those two field paths with both values"
+    },
+    {
+      "id": "AC4",
+      "text": "An identical copy answers 'no differences'"
+    },
+    {
+      "id": "AC5",
+      "text": "An outcome-spec/v1 file is hashed by its specification part only, and no participant name or email appears in the stored record"
+    },
+    {
+      "id": "AC6",
+      "text": "A request with no agreement answers 'not agreed'; a missing file or unknown commit fails with the reason and stores nothing"
+    },
+    {
+      "id": "AC7",
+      "text": "The README describes the new behaviour in plain language with a worked example, and an ADR records each recommended choice named in this spec"
+    }
+  ],
+  "recipe": {
+    "examples": [],
+    "pieces": [],
+    "whenEmpty": "",
+    "candidateExtensions": []
+  },
+  "effects": {
+    "kind": "read",
+    "changes": []
+  },
+  "risk": "low",
+  "complexity": "small",
+  "security": [
+    "Read-only; participants' names and emails are never stored"
+  ],
+  "approvers": [
+    "Nobody else for the spec. Building needs the portfolio manager's admission, and any publish goes through the portfolio manager under Mark's rules."
+  ],
+  "environment": "The Desk's swamp repo, with git for repo copies",
+  "operationalExpectations": [
+    "Run on demand; nothing is scheduled"
+  ]
+}
