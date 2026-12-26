@@ -5,7 +5,8 @@
 Accepted, 26 Dec 2026, for version 2026.12.26.2. The file layout is Capture
 request #775's choice T775-3 (a), and the exportable statuses are named in its
 scope. The other points are choices made while building #775, where its spec
-doesn't say.
+doesn't say. The owner accepted the limit on other writers (see Consequences) as
+Y577 (a).
 
 ## Context
 
@@ -57,12 +58,13 @@ already there, or how one bad request affects the others.
   reason saying so. Then the name is checked: its real path must be directly in
   the request's folder, and it must be the file this run created (same device
   and inode). If any step fails, the run takes back what it published and its
-  temp files, but only names that are still the files it wrote, and removes the
-  empty folders it made. It never takes back a spec that a provenance record it
-  didn't write, already at its name, points to by hash. The answer names
-  anything it couldn't take back, and a written answer names any temp file it
-  couldn't remove afterwards. A temp file whose inode can't be read right after
-  it is created is removed at once, or named when that fails.
+  temp files, but only names that still look like the files it wrote (same
+  device and inode, checked just before each removal), and removes the empty
+  folders it made. It never takes back a spec that a provenance record it didn't
+  write, already at its name, points to by hash. The answer names anything it
+  couldn't take back, and a written answer names any temp file it couldn't
+  remove afterwards. A temp file whose inode can't be read right after it is
+  created is removed at once, or named when that fails.
 - **Writes stay inside the folder.** A request id must be a plain folder name
   (letters, digits, `.`, `_` and `-`, with no `..`). Each folder on the way is
   made one at a time and its real path is checked to be inside the given
@@ -91,7 +93,7 @@ already there, or how one bad request affects the others.
 - Folders on filesystems without hard links, such as some network or removable
   drives, can't be exported into.
 - To replace an old copy, a person moves or deletes it first. `export` never
-  discards existing work.
+  replaces existing work, and with no other writer it never removes any.
 - Deno offers no way to create or link a file relative to an opened folder, so a
   folder swapped for a link by another process at the wrong moment can still let
   one of this run's files appear outside for an instant. A file published
@@ -100,6 +102,13 @@ already there, or how one bad request affects the others.
   fails. If the folder is swapped back before the run looks again, that temp
   file can be left where the link led, and the answer can't name it. Closing
   this fully needs folder-relative file calls.
+- **Accepted limit: no other writer during a run.** The two races left need
+  someone else to be writing to the export folder while a run is in progress: a
+  folder swapped for a link and back while a temp file is being created, and a
+  file swapped in between cleanup's inode check and its removal by name. The
+  first can leave a temp file outside the folder; the second can remove the file
+  that was swapped in. `export` doesn't defend against another writer, and the
+  owner has accepted this (Y577 a).
 - An interrupted run can leave a `*.tmp` file next to the copy, never a
   half-written file under the real name.
 - Files are written with the process's default permissions. `export` doesn't
