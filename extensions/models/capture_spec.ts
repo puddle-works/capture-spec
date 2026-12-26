@@ -624,14 +624,12 @@ function differences(
 }
 
 /**
- * Run git read-only in a repository; the output, or why it failed. git may
- * not look above `ceiling` for a repository, so a plain folder inside one is
- * not read as that repository, and no GIT_DIR or other git setting from the
- * caller's environment reaches it.
+ * Run git read-only in a repository; the output, or why it failed. Only
+ * PATH and HOME reach git from the caller's environment, so no GIT_DIR,
+ * GIT_WORK_TREE or other git setting can point it at another repository.
  */
 async function gitRead(
   repo: string,
-  ceiling: string,
   args: string[],
 ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   const home = Deno.env.get("HOME");
@@ -644,7 +642,6 @@ async function gitRead(
       env: {
         PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin",
         ...(home === undefined ? {} : { HOME: home }),
-        GIT_CEILING_DIRECTORIES: ceiling,
       },
       stdin: "null",
       stdout: "piped",
@@ -659,6 +656,40 @@ async function gitRead(
     : { ok: false, error: decode(out.stderr).trim() };
 }
 
+/**
+ * Refuse a folder that isn't a repository's own top folder (or a bare
+ * repository's own folder), so a plain folder inside a repository is never
+ * read as that repository. git's own answer is compared with the real path,
+ * which works for any folder name; GIT_CEILING_DIRECTORIES would not, as it
+ * splits on ":".
+ */
+async function mustBeRepositoryTop(
+  repo: string,
+  real: string,
+): Promise<void> {
+  const refuse = (why: string) =>
+    new Error(`${repo} is not the top folder of a git repository (${why}).`);
+  const bare = await gitRead(repo, [
+    "rev-parse",
+    "--is-bare-repository",
+  ]);
+  if (!bare.ok) throw refuse(bare.error);
+  const where = await gitRead(
+    repo,
+    bare.text.trim() === "true"
+      ? ["rev-parse", "--absolute-git-dir"]
+      : ["rev-parse", "--show-toplevel"],
+  );
+  if (!where.ok) throw refuse(where.error);
+  let top: string;
+  try {
+    top = await Deno.realPath(where.text.trim());
+  } catch (error) {
+    throw refuse(reason(error));
+  }
+  if (top !== real) throw refuse(`git found ${top}`);
+}
+
 /** The copy's text at a commit, read with git show. Throws with the reason. */
 async function copyAt(args: DiffArgs): Promise<string> {
   let real: string;
@@ -667,9 +698,8 @@ async function copyAt(args: DiffArgs): Promise<string> {
   } catch (error) {
     throw new Error(`${args.repo}: ${reason(error)}`);
   }
-  // The folder above the repository: git stops there.
-  const ceiling = real.slice(0, real.lastIndexOf("/")) || "/";
-  const exists = await gitRead(args.repo, ceiling, [
+  await mustBeRepositoryTop(args.repo, real);
+  const exists = await gitRead(args.repo, [
     "rev-parse",
     "--verify",
     "--quiet",
@@ -682,7 +712,7 @@ async function copyAt(args: DiffArgs): Promise<string> {
         : `${args.repo}: cannot read commit ${args.commit} (${exists.error}).`,
     );
   }
-  const copy = await gitRead(args.repo, ceiling, [
+  const copy = await gitRead(args.repo, [
     "show",
     "--no-textconv",
     `${args.commit}:${args.path}`,

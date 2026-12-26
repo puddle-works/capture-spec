@@ -697,6 +697,82 @@ Deno.test("a broken file's text never reaches verify's or diff's record", async 
   });
 });
 
+Deno.test("a colon in the folder above doesn't let a plain folder pass for a repository", async () => {
+  await withTempDir(async (dir) => {
+    // GIT_CEILING_DIRECTORIES is a ":"-separated list, so a ceiling such as
+    // <dir>/a:b/sub would split and stop nothing.
+    const repo = `${dir}/a:b/sub`;
+    await Deno.mkdir(repo, { recursive: true });
+    const commit = await repoWith(repo, "c.json", JSON.stringify(contentV3()));
+    await Deno.mkdir(`${repo}/plain`);
+    const { writes, ctx } = context();
+    const error = await assertRejects(() =>
+      model.methods.diff.execute(
+        { number: 140, repo: `${repo}/plain`, commit, path: "c.json" },
+        ctx,
+      )
+    );
+    assertStringIncludes((error as Error).message, `${repo}/plain`);
+    assertEquals(writes, []);
+    // The repository itself, under the same colon, still works.
+    useCapture([requestRecord()]);
+    const items = await behaviour.diff({
+      number: 140,
+      repo,
+      commit,
+      path: "c.json",
+    });
+    assertEquals(items.map((i) => i.kind), ["same"]);
+  });
+});
+
+Deno.test("a bare repository is read from its own folder", async () => {
+  await withTempDir(async (dir) => {
+    const commit = await repoWith(
+      `${dir}`,
+      "c.json",
+      JSON.stringify(contentV3()),
+    );
+    await git(dir, "clone", "-q", "--bare", "--template=", ".", "bare.git");
+    useCapture([requestRecord()]);
+    const kinds = await behaviour.diff({
+      number: 140,
+      repo: `${dir}/bare.git`,
+      commit,
+      path: "c.json",
+    }).then((items) => items.map((i) => i.kind), (e) => [`failed: ${e}`]);
+    assertEquals(kinds, ["same"]);
+  });
+});
+
+Deno.test("a caller's GIT_DIR and GIT_WORK_TREE don't redirect diff to another repository", async () => {
+  await withTempDir(async (dir) => {
+    const mine = `${dir}/mine`;
+    const other = `${dir}/other`;
+    await Deno.mkdir(mine);
+    await Deno.mkdir(other);
+    const commit = await repoWith(mine, "c.json", JSON.stringify(contentV3()));
+    await repoWith(other, "c.json", "{}");
+    const saved = ["GIT_DIR", "GIT_WORK_TREE"].map((k) => Deno.env.get(k));
+    Deno.env.set("GIT_DIR", `${other}/.git`);
+    Deno.env.set("GIT_WORK_TREE", other);
+    try {
+      useCapture([requestRecord()]);
+      const kinds = await behaviour.diff({
+        number: 140,
+        repo: mine,
+        commit,
+        path: "c.json",
+      }).then((items) => items.map((i) => i.kind), (e) => [`failed: ${e}`]);
+      assertEquals(kinds, ["same"]);
+    } finally {
+      ["GIT_DIR", "GIT_WORK_TREE"].forEach((k, i) =>
+        saved[i] === undefined ? Deno.env.delete(k) : Deno.env.set(k, saved[i]!)
+      );
+    }
+  });
+});
+
 Deno.test("a plain folder inside a repository is not taken for that repository", async () => {
   await withTempDir(async (dir) => {
     const commit = await repoWith(dir, "c.json", JSON.stringify(contentV3()));

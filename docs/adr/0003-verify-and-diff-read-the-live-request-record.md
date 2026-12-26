@@ -38,10 +38,13 @@ failures.
   from a missing path. Only full 40- or 64-character lowercase commit IDs are
   accepted, so a branch name or short ID can't silently point somewhere else.
   git runs only in the given repository and reads only. It runs with only PATH
-  and HOME from the caller's environment, and with GIT_CEILING_DIRECTORIES set
-  to the folder above the repository, so a plain folder inside a repository is
-  refused rather than read as that repository, and no GIT_DIR from the caller
-  can point it elsewhere.
+  and HOME from the caller's environment, so no GIT_DIR or GIT_WORK_TREE from
+  the caller can point it elsewhere. The folder given must be the repository's
+  own top folder (or a bare repository's own folder): git's
+  `rev-parse --show-toplevel` (or `--absolute-git-dir`) must name that same real
+  path, so a plain folder inside a repository is refused. This replaced an
+  earlier GIT_CEILING_DIRECTORIES guard, which splits on ":" and so let a plain
+  folder through when a folder name above it held a colon.
 - **Fields are matched by key in objects and by position in lists.** A value
   whose type differs is listed at its own path. Paths read like
   `acceptanceCriteria[1].text` and `scope.in[5]`. Each value is stored as its
