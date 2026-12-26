@@ -882,13 +882,13 @@ Deno.test("verify and diff change no file, commit or Capture record", async () =
 });
 
 Deno.test("the model version is bumped with an upgrade that keeps every setting", async () => {
-  assertEquals(model.version, "2026.12.26.1");
   const manifest = await Deno.readTextFile(
     new URL("../../manifest.yaml", HERE),
   );
   assertStringIncludes(manifest, `\nversion: "${model.version}"\n`);
-  const last = model.upgrades.at(-1)!;
-  assertEquals(last.toVersion, model.version);
+  assertEquals(model.upgrades.at(-1)!.toVersion, model.version);
+  const step = model.upgrades.find((u) => u.toVersion === "2026.12.26.1");
+  assert(step, "no upgrade to 2026.12.26.1, the version that added verify");
   const old = { specDirs: "/a,/b" };
-  assertEquals(last.upgradeAttributes(old), old);
+  assertEquals(step.upgradeAttributes(old), old);
 });

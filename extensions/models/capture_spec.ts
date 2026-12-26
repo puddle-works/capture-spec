@@ -398,9 +398,13 @@ export const DiffResultSchema = z.object({
 export type DiffResult = z.infer<typeof DiffResultSchema>;
 
 interface LiveRequest {
+  id?: string;
+  title?: string;
   status?: string;
   specifications: Array<{ version: number; content: Record<string, unknown> }>;
-  agreements: Array<{ specVersion: number; specHash: string }>;
+  agreements: Array<
+    { specVersion: number; specHash: string; agreedAt?: unknown }
+  >;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -427,6 +431,8 @@ async function liveRequest(number: number): Promise<LiveRequest> {
       typeof a.specHash === "string"
     );
   return {
+    ...(typeof found.id === "string" ? { id: found.id } : {}),
+    ...(typeof found.title === "string" ? { title: found.title } : {}),
     ...(typeof found.status === "string" ? { status: found.status } : {}),
     specifications,
     agreements,
@@ -785,8 +791,307 @@ export async function diff(args: DiffArgs): Promise<DiffItem[]> {
   }));
 }
 
+// --- export (Capture request #775) ------------------------------------------
+
+/** Arguments for `export`: which requests, which version, and where. */
+export const ExportArgsSchema = z.object({
+  numbers: z.array(z.number().int()).min(1).describe(
+    "The Capture request numbers to export.",
+  ),
+  version: z.number().int().optional().describe(
+    "The agreed version to export, for a single request; default each request's latest agreed version.",
+  ),
+  folder: z.string().min(1).describe(
+    "The folder to write into, usually a repository root: files go to spec/requests/<request id>/ under it.",
+  ),
+}).refine((a) => a.version === undefined || a.numbers.length === 1, {
+  message: "Name a version only when exporting one request.",
+  path: ["version"],
+});
+/** The inputs of one export run. */
+export type ExportArgs = z.infer<typeof ExportArgsSchema>;
+
+/** A personal detail found in the spec text: where, and what kind. Never the detail itself. */
+export const FindingSchema = z.object({
+  field: z.string(),
+  kind: z.enum(["email", "home path"]),
+});
+/** A personal detail found in the spec text. */
+export type Finding = z.infer<typeof FindingSchema>;
+
+/** One request's answer from export. */
+export const ExportItemSchema = z.object({
+  answer: z.enum(["written", "unchanged", "not agreed", "failed"]),
+  line: z.string(),
+  number: z.number().int(),
+  requestId: z.string().optional(),
+  version: z.number().int().optional(),
+  specHash: z.string().optional(),
+  path: z.string().optional(),
+  provenancePath: z.string().optional(),
+  findings: z.array(FindingSchema).optional(),
+  reason: z.string().optional(),
+});
+/** One request's answer from export. */
+export type ExportItem = z.infer<typeof ExportItemSchema>;
+
+/** One export run's result. Holds ids, hashes, paths and field paths, never people. */
+export const ExportResultSchema = z.object({
+  args: ExportArgsSchema,
+  items: z.array(ExportItemSchema),
+  ranAt: z.iso.datetime(),
+});
+/** One export run's result. */
+export type ExportResult = z.infer<typeof ExportResultSchema>;
+
+/** Request statuses whose agreed spec can be handed to a builder. */
+const EXPORTABLE = new Set(["agreed", "building", "released"]);
+
+/** A request id that is safe as one folder name. */
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+const HOME_PATH =
+  /(?:^|[^A-Za-z0-9_])(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/;
+
+/** Where the spec text holds an email address or a home-folder path. */
+function personalDetails(value: unknown, at: string, out: Finding[]): void {
+  if (typeof value === "string") {
+    if (HOME_PATH.test(value)) out.push({ field: at, kind: "home path" });
+    if (EMAIL.test(value)) out.push({ field: at, kind: "email" });
+  } else if (Array.isArray(value)) {
+    value.forEach((item, i) => personalDetails(item, fieldPath(at, i), out));
+  } else if (isObject(value)) {
+    for (const key of Object.keys(value).sort()) {
+      personalDetails(value[key], fieldPath(at, key), out);
+    }
+  }
+}
+
+/** The text of a file, or undefined when there is none. */
+async function readIfThere(path: string): Promise<string | undefined> {
+  try {
+    return await Deno.readTextFile(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Make the folders `parts` under `folder` one at a time, each only after the
+ * one above it is checked to be inside `realRoot`, so a symlink can't lead a
+ * write elsewhere. Lists the folders it made, outermost first.
+ */
+async function makeInside(
+  folder: string,
+  realRoot: string,
+  parts: string[],
+): Promise<{ dir: string; made: string[] }> {
+  const made: string[] = [];
+  let dir = folder;
+  try {
+    for (const part of parts) {
+      dir = `${dir}/${part}`;
+      try {
+        await Deno.mkdir(dir);
+        made.push(dir);
+      } catch (error) {
+        if (!(error instanceof Deno.errors.AlreadyExists)) throw error;
+      }
+      const inside = realRoot === "/" ? "/" : `${realRoot}/`;
+      if (!(await Deno.realPath(dir)).startsWith(inside)) {
+        throw new Error(
+          `${parts.join("/")} leads outside ${folder}, so nothing was written`,
+        );
+      }
+    }
+  } catch (error) {
+    await removeFolders(made);
+    throw error;
+  }
+  return { dir, made };
+}
+
+/** Remove folders this run made, innermost first, if they are empty. */
+async function removeFolders(made: string[]): Promise<void> {
+  for (const folder of [...made].reverse()) {
+    await Deno.remove(folder).catch(() => {});
+  }
+}
+
+/** Write `text` to `path` through a new temp file in the same folder, unless it is already there. */
+async function place(path: string, text: string): Promise<boolean> {
+  if (await readIfThere(path) === text) return false;
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
+  await Deno.writeTextFile(temp, text, { createNew: true });
+  try {
+    await Deno.rename(temp, path);
+  } catch (error) {
+    await Deno.remove(temp).catch(() => {});
+    throw error;
+  }
+  return true;
+}
+
+/** Export one request's agreed spec under `folder`. */
+async function exportOne(
+  number: number,
+  version: number | undefined,
+  folder: string,
+  realRoot: string,
+): Promise<ExportItem> {
+  const live = await liveRequest(number);
+  if (live.id === undefined) throw new Error(`#${number} has no request id.`);
+  const id = live.id;
+  const t = target(number, live, version);
+  const base = { number, requestId: id };
+  if (
+    !EXPORTABLE.has(live.status ?? "") || t.agreedHash === undefined ||
+    t.content === undefined || t.version === undefined
+  ) {
+    return {
+      ...base,
+      ...(t.version === undefined ? {} : { version: t.version }),
+      answer: "not agreed",
+      line: `#${number}${
+        t.version === undefined ? "" : ` version ${t.version}`
+      } is not agreed${
+        live.status === undefined ? "" : ` (status: ${live.status})`
+      }, so nothing was written.`,
+    };
+  }
+  if (!SAFE_ID.test(id) || id.includes("..")) {
+    throw new Error(`#${number} has a request id that isn't a folder name.`);
+  }
+  const specHash = t.agreedHash;
+  const { dir, made } = await makeInside(folder, realRoot, [
+    "spec",
+    "requests",
+    id,
+  ]);
+  const removeMade = () => removeFolders(made);
+  const path = `${dir}/outcome-spec.v${t.version}.json`;
+  const provenancePath = `${dir}/outcome-spec.v${t.version}.provenance.json`;
+  const specText = `${JSON.stringify(t.content, null, 2)}\n`;
+  // Written to a temp file first and read back: the copy on disk is what
+  // must reproduce the agreed hash, before it replaces anything.
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
+  await Deno.writeTextFile(temp, specText, { createNew: true });
+  let computed: string;
+  try {
+    const back = specFromText(await Deno.readTextFile(temp));
+    computed = typeof back === "string"
+      ? ""
+      : await sha256Hex(canonicalJson(hashed(back)));
+  } catch (error) {
+    await Deno.remove(temp).catch(() => {});
+    await removeMade();
+    throw error;
+  }
+  if (computed !== specHash) {
+    await Deno.remove(temp).catch(() => {});
+    await removeMade();
+    const reason =
+      `the agreed hash is ${specHash} but the stored content hashes to ${computed}`;
+    return {
+      ...base,
+      version: t.version,
+      answer: "failed",
+      reason,
+      line:
+        `#${number} version ${t.version} failed: ${reason}; no file was left.`,
+    };
+  }
+  let wrote: boolean;
+  try {
+    if (await readIfThere(path) === specText) {
+      await Deno.remove(temp);
+      wrote = false;
+    } else {
+      await Deno.rename(temp, path);
+      wrote = true;
+    }
+  } catch (error) {
+    await Deno.remove(temp).catch(() => {});
+    throw error;
+  }
+  const agreedAt = live.agreements.findLast((a) => a.specVersion === t.version)
+    ?.agreedAt;
+  const provenance = {
+    requestId: id,
+    title: live.title ?? "",
+    version: t.version,
+    specHash,
+    agreedAt: typeof agreedAt === "string" ? agreedAt : "",
+  };
+  wrote = (await place(
+    provenancePath,
+    `${JSON.stringify(provenance, null, 2)}\n`,
+  )) || wrote;
+  const findings: Finding[] = [];
+  personalDetails(t.content, "", findings);
+  const flagged = findings.length === 0
+    ? ""
+    : `; personal details to revise in the spec: ${
+      findings.map((f) => `${f.field} (${f.kind})`).join(", ")
+    }`;
+  return {
+    ...base,
+    version: t.version,
+    specHash,
+    path,
+    provenancePath,
+    findings,
+    answer: wrote ? "written" : "unchanged",
+    line: `#${number} version ${t.version} ${
+      wrote ? "written" : "unchanged"
+    } at ${path}, hash ${specHash}${flagged}.`,
+  };
+}
+
+/**
+ * Write each chosen request's agreed specification, exactly as agreed and
+ * with no participant details, with a provenance record, into a folder.
+ */
+export async function exportSpecs(args: ExportArgs): Promise<ExportItem[]> {
+  const folder = args.folder.length > 1
+    ? args.folder.replace(/\/+$/, "")
+    : args.folder;
+  let realRoot: string;
+  try {
+    realRoot = await Deno.realPath(folder);
+    if (!(await Deno.stat(realRoot)).isDirectory) {
+      throw new Error("not a folder");
+    }
+  } catch (error) {
+    throw new Error(`${args.folder}: ${reason(error)}`);
+  }
+  const items: ExportItem[] = [];
+  for (const number of args.numbers) {
+    try {
+      items.push(await exportOne(number, args.version, folder, realRoot));
+    } catch (error) {
+      const why = reason(error);
+      items.push({
+        number,
+        answer: "failed",
+        reason: why,
+        line: `#${number} failed: ${why}`,
+      });
+    }
+  }
+  return items;
+}
+
 /** What the methods call. Tests swap them here to check the wiring without the real behaviour. */
-export const behaviour = { run, verify, diff, useReader };
+export const behaviour = {
+  run,
+  verify,
+  diff,
+  export: exportSpecs,
+  useReader,
+};
 
 interface MethodContext {
   globalArgs: GlobalArgs;
@@ -808,18 +1113,25 @@ function useContextReader(context: MethodContext): void {
 
 /**
  * The `@puddleworks/capture-spec` model: `run` checks configured copies,
- * `verify` recomputes a spec's hash, and `diff` lists the fields a copy at a
- * commit changes. Each writes one result; a run that fails writes nothing.
+ * `verify` recomputes a spec's hash, `diff` lists the fields a copy at a
+ * commit changes, and `export` writes agreed specs for builders. Each writes
+ * one result; a run that fails writes nothing.
  */
 export const model = {
   type: "@puddleworks/capture-spec",
-  version: "2026.12.26.1",
+  version: "2026.12.26.2",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
       toVersion: "2026.12.26.1",
       description:
         "Adds the verify and diff methods. No setting is added, removed or renamed.",
+      upgradeAttributes: (old: Record<string, unknown>) => old,
+    },
+    {
+      toVersion: "2026.12.26.2",
+      description:
+        "Adds the export method. No setting is added, removed or renamed.",
       upgradeAttributes: (old: Record<string, unknown>) => old,
     },
   ],
@@ -842,6 +1154,13 @@ export const model = {
       description:
         "Each field where a copy at a commit differs from the agreed spec, with both values, or 'no differences'.",
       schema: DiffResultSchema,
+      lifetime: "infinite" as const,
+      garbageCollection: 20,
+    },
+    export: {
+      description:
+        "Each request's export: written, unchanged, not agreed, or failed with the reason, with the files' paths and any personal details flagged by field path.",
+      schema: ExportResultSchema,
       lifetime: "infinite" as const,
       garbageCollection: 20,
     },
@@ -892,6 +1211,22 @@ export const model = {
           ranAt: new Date().toISOString(),
         };
         const handle = await context.writeResource("diff", "diff", result);
+        return { dataHandles: [handle] };
+      },
+    },
+    export: {
+      description:
+        "Write each chosen agreed request's specification, exactly as agreed and with no participant details, with a provenance record, under spec/requests/<request id>/ in the folder given; check each file reproduces the agreed hash and flag personal details in the spec text.",
+      arguments: ExportArgsSchema,
+      execute: async (args: ExportArgs, context: MethodContext) => {
+        useContextReader(context);
+        const items = await behaviour.export(args);
+        const result: ExportResult = {
+          args,
+          items,
+          ranAt: new Date().toISOString(),
+        };
+        const handle = await context.writeResource("export", "export", result);
         return { dataHandles: [handle] };
       },
     },
