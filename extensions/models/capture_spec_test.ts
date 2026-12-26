@@ -162,7 +162,7 @@ Deno.test("AC1: a matching copy reports the agreed version, hash, agreement and 
       items[0].line,
       "74a0dda1ea09aa5a00e58862f53f27d17f7171119058eea8984dd952c8f9933b",
     );
-    assertStringIncludes(items[0].line, "Mark Ellens");
+    assertStringIncludes(items[0].line, "the owner");
     assertStringIncludes(items[0].line, AGREED_140.agreement.agreedAt);
     assertStringIncludes(items[1].line, `${dir}/140.outcome-spec.json`);
     assertStringIncludes(items[1].line, "matches");

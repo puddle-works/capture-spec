@@ -9,7 +9,7 @@
         "a leading ~ in a folder expands to HOME"
       ],
       "manual": {
-        "check": "At ed91ae1684142e3c61c1bfae193f3fec734bd768 (git archive), run({number:140}) was called with readModelData fed the desk's latest Capture request (430) and outcomeSpec (97) records and specDirs '~/dev/builder-workbench/specs, /nonexistent'. It gave '#140 is at agreed version 3, hash 74a0dda1ea09aa5a00e58862f53f27d17f7171119058eea8984dd952c8f9933b, agreed by Mark Ellens on 2026-11-29T20:40:57.330Z, status: building.', then '.../builder-workbench/specs/140.outcome-spec.json: matches (version 3).' and '/nonexistent/140.outcome-spec.json: missing.' The tag's pattern captures 140 from 'check spec for 140' and 28 from 'check spec for 28'. The real router was not run.",
+        "check": "At ed91ae1684142e3c61c1bfae193f3fec734bd768 (git archive), run({number:140}) was called with readModelData fed the desk's latest Capture request (430) and outcomeSpec (97) records and specDirs '~/dev/builder-workbench/specs, /nonexistent'. It gave '#140 is at agreed version 3, hash 74a0dda1ea09aa5a00e58862f53f27d17f7171119058eea8984dd952c8f9933b, agreed by the owner on 2026-11-29T20:40:57.330Z, status: building.', then '.../builder-workbench/specs/140.outcome-spec.json: matches (version 3).' and '/nonexistent/140.outcome-spec.json: missing.' The tag's pattern captures 140 from 'check spec for 140' and 28 from 'check spec for 28'. The real router was not run.",
         "by": "independent reviewer",
         "passed": true
       }
