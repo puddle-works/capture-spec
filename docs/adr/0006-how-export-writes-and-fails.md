@@ -23,11 +23,15 @@ already there, or how one bad request affects the others.
   layout built repositories already use when the folder is a repository's top
   folder. The provenance record sits next to it as
   `outcome-spec.v<N>.provenance.json`, with `requestId`, `title`, `version`,
-  `specHash` and `agreedAt` only. A request with no title or no agreed date
-  fails with the reason instead of getting an empty field.
+  `specHash` and `agreedAt` only. `agreedAt` is copied exactly from Capture's
+  agreement and must be an ISO-8601 date-time with a zone (`Z` or an offset). A
+  request with no title, or with no such date, fails with the reason instead of
+  getting an empty or made-up field.
 - **Statuses (named by #775):** agreed, building and released. The status is
-  checked first. Any other status, or a version with no agreement, answers "not
-  agreed" and writes nothing, even when the named version doesn't exist.
+  checked first. Any other status answers "not agreed" and writes nothing, even
+  when the named version doesn't exist. For an agreed, building or released
+  request, a named version with no agreement also answers "not agreed", and a
+  named version the request doesn't have fails, naming it.
 - **A version** may be named only when exporting one request; with several, each
   request's latest agreed version is used.
 - **The hash is of the exact object written:** keys sorted at every depth,
@@ -40,15 +44,25 @@ already there, or how one bad request affects the others.
   links. A different file, or anything that isn't a plain file, fails the
   request and is kept as it is. When both files are already the same, the answer
   is "unchanged".
+- **One run per request at a time.** Before checking anything, the run makes
+  `export.lock` in the request's folder with an exclusive create, and removes it
+  when it finishes, whatever the outcome. A lock already there fails the
+  request, naming it: it may belong to a running export or to one that was
+  killed, and `export` can't tell which, so it never breaks it.
 - **The two files are staged, then published.** Each missing file is written
   under a new temp name, created so it can't follow or replace anything, and
   must read back as written. Only when every staged file passes is each given
   its real name with a hard link, which fails rather than replace a file that
-  appeared meanwhile. Then the name is checked: its real path must be directly
-  in the request's folder, and it must be the file this run created (same device
+  appeared meanwhile. A filesystem without hard links fails the request with a
+  reason saying so. Then the name is checked: its real path must be directly in
+  the request's folder, and it must be the file this run created (same device
   and inode). If any step fails, the run takes back what it published and its
   temp files, but only names that are still the files it wrote, and removes the
-  empty folders it made. The answer names anything it couldn't take back.
+  empty folders it made. It never takes back a spec that a provenance record it
+  didn't write, already at its name, points to by hash. The answer names
+  anything it couldn't take back, and a written answer names any temp file it
+  couldn't remove afterwards. A temp file whose inode can't be read right after
+  it is created is removed at once, or named when that fails.
 - **Writes stay inside the folder.** A request id must be a plain folder name
   (letters, digits, `.`, `_` and `-`, with no `..`). Each folder on the way is
   made one at a time and its real path is checked to be inside the given
@@ -63,9 +77,19 @@ already there, or how one bad request affects the others.
   publishing the spec and its provenance record, the spec is left alone. The
   next run finds it the same and adds the record, so rerunning completes the
   pair.
-- Two runs at the same time can't overwrite each other. The run that publishes a
-  name first wins. The other finds a different file there, fails and takes back
-  its own files, so the pair left always comes from one snapshot.
+- Two exports of the same request into the same folder don't overlap: the second
+  fails on the lock. Without the lock, a run that was rolling back could remove
+  a spec that another run had just completed with its own provenance record. The
+  lock only coordinates exports. It doesn't stop a person or another program
+  changing the files meanwhile; the no-replace link and the checks after it
+  still apply then.
+- A killed run leaves `export.lock`, and every later export of that request
+  fails until a person removes it. That is the price of never breaking a lock
+  that might still be held.
+- A run stopped after publishing the spec is completed by the next run with the
+  request's title and agreed date as Capture holds them then.
+- Folders on filesystems without hard links, such as some network or removable
+  drives, can't be exported into.
 - To replace an old copy, a person moves or deletes it first. `export` never
   discards existing work.
 - Deno offers no way to create or link a file relative to an opened folder, so a

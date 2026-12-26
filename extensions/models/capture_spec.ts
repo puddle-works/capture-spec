@@ -401,6 +401,8 @@ interface LiveRequest {
   id?: string;
   title?: string;
   status?: string;
+  /** The names and emails of the request's participants. */
+  people: string[];
   specifications: Array<{ version: number; content: Record<string, unknown> }>;
   agreements: Array<
     { specVersion: number; specHash: string; agreedAt?: unknown }
@@ -430,10 +432,14 @@ async function liveRequest(number: number): Promise<LiveRequest> {
       isObject(a) && Number.isInteger(a.specVersion) &&
       typeof a.specHash === "string"
     );
+  const people = (Array.isArray(found.participants) ? found.participants : [])
+    .flatMap((p) => isObject(p) ? [p.name, p.email] : [])
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "");
   return {
     ...(typeof found.id === "string" ? { id: found.id } : {}),
     ...(typeof found.title === "string" ? { title: found.title } : {}),
     ...(typeof found.status === "string" ? { status: found.status } : {}),
+    people,
     specifications,
     agreements,
   };
@@ -831,6 +837,8 @@ export const ExportItemSchema = z.object({
   provenancePath: z.string().optional(),
   findings: z.array(FindingSchema).optional(),
   reason: z.string().optional(),
+  /** Files a written export couldn't remove afterwards, such as temp files. */
+  left: z.array(z.string()).optional(),
 });
 /** One request's answer from export. */
 export type ExportItem = z.infer<typeof ExportItemSchema>;
@@ -846,6 +854,9 @@ export type ExportResult = z.infer<typeof ExportResultSchema>;
 
 /** Request statuses whose agreed spec can be handed to a builder. */
 const EXPORTABLE = new Set(["agreed", "building", "released"]);
+
+/** An agreed date as Capture writes it: an ISO-8601 date-time with a zone. */
+const AGREED_AT = z.iso.datetime({ offset: true });
 
 /** A request id that is safe as one folder name. */
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -1008,8 +1019,19 @@ async function stage(
   const temp = `${path}.${crypto.randomUUID()}.tmp`;
   const bytes = new TextEncoder().encode(text);
   const file = await Deno.open(temp, { write: true, createNew: true });
+  let info: Deno.FileInfo;
   try {
-    const info = await file.stat();
+    info = await file.stat();
+  } catch (error) {
+    // Without its inode the file can't be told apart later, so it goes now.
+    file.close();
+    const kept = await Deno.remove(temp).then(
+      () => "",
+      () => `; ${temp} could not be removed`,
+    );
+    throw new Error(`${reason(error)}${kept}`);
+  }
+  try {
     staged.push({
       path,
       text,
@@ -1040,6 +1062,11 @@ async function publish(s: Staged, realDir: string): Promise<boolean> {
   try {
     await Deno.link(s.temp, s.path);
   } catch (error) {
+    if (error instanceof Deno.errors.NotSupported) {
+      throw new Error(
+        "the folder's filesystem doesn't support hard links, which export needs so that it never replaces a file; nothing was written",
+      );
+    }
     if (!(error instanceof Deno.errors.AlreadyExists)) throw error;
     if (await present(s.path, s.text) === "same") return false;
     throw new Error(
@@ -1053,8 +1080,8 @@ async function publish(s: Staged, realDir: string): Promise<boolean> {
   return true;
 }
 
-/** Remove what this run wrote. Names anything it couldn't take back. */
-async function takeBack(staged: Staged[], all: boolean): Promise<string> {
+/** Remove what this run wrote. Gives the names it couldn't take back. */
+async function takeBack(staged: Staged[], all: boolean): Promise<string[]> {
   const left: string[] = [];
   for (const s of staged) {
     const names = all && s.published ? [s.path, s.temp] : [s.temp];
@@ -1066,9 +1093,23 @@ async function takeBack(staged: Staged[], all: boolean): Promise<string> {
       }
     }
   }
-  return left.length === 0
-    ? ""
-    : `; ${left.join(" and ")} could not be taken back`;
+  return left;
+}
+
+/** True when a provenance record this run didn't publish is at `path` and names `specHash`. */
+async function adoptedBy(
+  path: string,
+  specHash: string,
+  ours: Staged | undefined,
+): Promise<boolean> {
+  if (ours?.published) return false;
+  try {
+    if (!(await Deno.lstat(path)).isFile) return false;
+    const record: unknown = JSON.parse(await Deno.readTextFile(path));
+    return isObject(record) && record.specHash === specHash;
+  } catch {
+    return false;
+  }
 }
 
 /** Export one request's agreed spec under `folder`. */
@@ -1126,11 +1167,18 @@ async function exportOne(
       }, which its provenance record mustn't; revise the title in Capture and export again. Nothing was written`,
     );
   }
+  const plain = (text: string) =>
+    text.replace(/\s+/g, " ").trim().toLowerCase();
+  if (live.people.some((p) => plain(live.title!).includes(plain(p)))) {
+    return failed(
+      "the request's title holds the name or email of one of its participants, which its provenance record mustn't; revise the title in Capture and export again. Nothing was written",
+    );
+  }
   const agreedAt = live.agreements.findLast((a) => a.specVersion === v)
     ?.agreedAt;
-  if (typeof agreedAt !== "string" || agreedAt === "") {
+  if (typeof agreedAt !== "string" || !AGREED_AT.safeParse(agreedAt).success) {
     return failed(
-      "the agreement has no agreed date for the provenance record, so nothing was written",
+      "the agreement has no agreed date that is an ISO-8601 date-time for the provenance record, so nothing was written",
     );
   }
   const specHash = t.agreedHash;
@@ -1161,6 +1209,22 @@ async function exportOne(
     path: provenancePath,
     text: provText,
   }];
+  // One run at a time per request: the lock is made with an exclusive
+  // create, and one already there is reported, never broken.
+  const lock = `${dir}/export.lock`;
+  try {
+    await Deno.writeTextFile(lock, "", { createNew: true });
+  } catch (error) {
+    await removeFolders(made);
+    return failed(
+      error instanceof Deno.errors.AlreadyExists
+        ? `${lock} is there, so another export of this request is running or one stopped without removing it; remove it once no export is running. Nothing was written`
+        : `${lock} could not be made (${
+          reason(error)
+        }), so nothing was written`,
+    );
+  }
+  const unlock = () => Deno.remove(lock).then(() => [], () => [lock]);
   // Both files are written under temp names and checked before either gets
   // its real name; nothing there already is ever replaced.
   const staged: Staged[] = [];
@@ -1179,11 +1243,30 @@ async function exportOne(
     }
     for (const s of staged) wrote = (await publish(s, realDir)) || wrote;
   } catch (error) {
-    const left = await takeBack(staged, true);
+    // A spec that a provenance record someone else put there now points to
+    // belongs to that record: it stays.
+    const spec = staged.find((s) => s.path === path);
+    if (
+      spec?.published &&
+      await adoptedBy(
+        provenancePath,
+        specHash,
+        staged.find((s) => s.path === provenancePath),
+      )
+    ) {
+      spec.published = false;
+    }
+    const left = [...await takeBack(staged, true), ...await unlock()];
     await removeFolders(made);
-    return failed(`${reason(error)}${left}`);
+    return failed(
+      `${reason(error)}${
+        left.length === 0
+          ? ""
+          : `; ${left.join(" and ")} could not be taken back`
+      }`,
+    );
   }
-  await takeBack(staged, false);
+  const left = [...await takeBack(staged, false), ...await unlock()];
   const findings: Finding[] = [];
   personalDetails(content, "", findings);
   const flagged = findings.length === 0
@@ -1198,10 +1281,13 @@ async function exportOne(
     path,
     provenancePath,
     findings,
+    ...(left.length === 0 ? {} : { left }),
     answer: wrote ? "written" : "unchanged",
     line: `#${number} version ${v} ${
       wrote ? "written" : "unchanged"
-    } at ${path}, hash ${specHash}${flagged}.`,
+    } at ${path}, hash ${specHash}${flagged}${
+      left.length === 0 ? "" : `; ${left.join(" and ")} could not be removed`
+    }.`,
   };
 }
 

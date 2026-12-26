@@ -105,7 +105,8 @@ sorted at every level, no spaces, and no field left out. If it doesn't, the
 request fails, naming both hashes, and nothing is written or replaced. It
 answers one line per request:
 
-- **written**, with the file's path and hash;
+- **written**, with the file's path and hash, and the name of any temp file
+  it couldn't remove afterwards;
 - **unchanged**, when both files were already there, the same;
 - **not agreed**, with the request's status, and nothing written;
 - **failed**, with the reason.
@@ -114,9 +115,23 @@ It never replaces a file. If a different file, or something that isn't a
 plain file, is already at either name, the request fails, that file is kept
 as it is, and nothing is written. Move or delete it yourself if the agreed
 copy should take its place. The two files are written together: if the
-second can't be written, the first is taken back. If a run is stopped
-between the two, the next run finds the spec already there and adds the
-missing provenance record.
+second can't be written, the first is taken back, unless a provenance
+record someone else put there meanwhile names that same spec. If a run is
+stopped between the two, the next run finds the spec already there and adds
+the missing provenance record, from the request as Capture holds it then.
+
+Only one export of a request runs at a time. While it works, it keeps a lock
+file, `export.lock`, in the request's folder, and removes it when it
+finishes. A second run that finds the lock fails, naming it, and writes
+nothing. A run that is killed can leave the lock behind; `export` never
+breaks it. Once you are sure no export is running, delete the lock and run
+again. The lock works between runs that write into the same folder; it
+can't stop someone editing the files by hand at the same moment.
+
+`export` needs a folder on a filesystem with hard links: it gives each file
+its name with a hard link, which never replaces what is there. On a
+filesystem without them, such as some network or USB drives, the request
+fails with a reason saying so, and nothing is written.
 
 One request failing doesn't stop the others. If the folder itself doesn't
 exist, the run stops and stores nothing.
@@ -129,11 +144,15 @@ name isn't a plain word is shown by its position instead, such as
 `notes{0}`, so its name isn't repeated either. Revise the spec in Capture
 and agree it again, then export the new version.
 
-The request's title goes into the provenance record, so it is checked the
-same way: a title holding an email address or a home-folder path fails the
-request, and nothing is written. So does a request with no title or no
-agreed date. Only emails and home-folder paths are recognised. A person's
-name written as plain words isn't, so keep names out of titles and specs.
+The request's title goes into the provenance record, so it is checked
+more strictly. A title holding an email address, a home-folder path, or the
+name or email of one of the request's own participants (in any capitals)
+fails the request, without repeating it, and nothing is written. So does a
+request with no title, or an agreed date that isn't an ISO-8601 date-time
+such as `2026-12-26T18:01:02.511Z`; the date is copied exactly as Capture
+holds it. In the spec itself only emails and home-folder paths are
+recognised. A person's name written as plain words isn't, so keep names out
+of specs.
 
 It writes only inside the folder you give. It refuses a request id that
 isn't a plain folder name, and a folder on the way that is a link leading

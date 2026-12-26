@@ -29,20 +29,23 @@ into the provenance record, which #775 says holds no names or emails.
   records or logs.
 - A finding in the spec doesn't stop the export: the file is still written, and
   the outcome owner revises the spec in Capture and agrees it again.
-- The title is scanned the same way, but a finding there fails the request and
-  nothing is written. Leaving the title out or editing it would make the
-  provenance record say something Capture doesn't, so the title is revised in
-  Capture instead.
+- The title is scanned the same way, and also checked for the names and emails
+  of the request's own participants, as Capture's request record lists them,
+  ignoring capitals and spacing. A finding there fails the request, without
+  repeating it, and nothing is written. Leaving the title out or editing it
+  would make the provenance record say something Capture doesn't, so the title
+  is revised in Capture instead.
 
 ## Consequences
 
 - Every exported copy reproduces its agreed hash.
 - A spec that holds a personal detail is still copied with it until someone
   revises it. The answer says where to look.
-- Only email addresses and home-folder paths are recognised. A person's name
-  written as plain words, in the spec, a field name or the title, is not, and no
-  pattern could tell it from other words. This is not a guarantee that no name
-  is ever copied.
+- In the title, the request's own participants are recognised by name. Anyone
+  else's name, and any name in the spec or a field name, is not: only email
+  addresses and home-folder paths are recognised there, and no pattern could
+  tell a name from other words. This is not a guarantee that no name is ever
+  copied into the spec copy.
 - The scan is a pattern match. It can miss an address or path written in an
   unusual form, and it can flag a string that only looks like one, such as an
   example address.
