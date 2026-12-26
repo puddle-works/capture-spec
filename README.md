@@ -99,15 +99,24 @@ writes two files into `spec/requests/<request id>/` under the folder:
   title, version, hash and the date it was agreed. It holds no names or
   emails.
 
-Before a copy replaces anything, `export` reads it back and works out its
-hash the way `verify` does. If that hash isn't the agreed one, the request
-fails, naming both hashes, and no file is left. It answers one line per
-request:
+Before either file gets its name, `export` checks that the spec it is about
+to write, exactly as it will be in the file, hashes to the agreed hash: keys
+sorted at every level, no spaces, and no field left out. If it doesn't, the
+request fails, naming both hashes, and nothing is written or replaced. It
+answers one line per request:
 
 - **written**, with the file's path and hash;
-- **unchanged**, when the same files were already there;
+- **unchanged**, when both files were already there, the same;
 - **not agreed**, with the request's status, and nothing written;
 - **failed**, with the reason.
+
+It never replaces a file. If a different file, or something that isn't a
+plain file, is already at either name, the request fails, that file is kept
+as it is, and nothing is written. Move or delete it yourself if the agreed
+copy should take its place. The two files are written together: if the
+second can't be written, the first is taken back. If a run is stopped
+between the two, the next run finds the spec already there and adds the
+missing provenance record.
 
 One request failing doesn't stop the others. If the folder itself doesn't
 exist, the run stops and stores nothing.
@@ -115,17 +124,27 @@ exist, the run stops and stores nothing.
 `export` never changes the spec's text, because that would break its hash.
 If the text holds an email address or a home-folder path such as
 `/Users/<name>/`, the line names each field where it found one, for example
-`scope.in[2] (email)`, without repeating what it found. Revise the spec in
-Capture and agree it again, then export the new version.
+`scope.in[2] (email)`, without repeating what it found. A field whose own
+name isn't a plain word is shown by its position instead, such as
+`notes{0}`, so its name isn't repeated either. Revise the spec in Capture
+and agree it again, then export the new version.
+
+The request's title goes into the provenance record, so it is checked the
+same way: a title holding an email address or a home-folder path fails the
+request, and nothing is written. So does a request with no title or no
+agreed date. Only emails and home-folder paths are recognised. A person's
+name written as plain words isn't, so keep names out of titles and specs.
 
 It writes only inside the folder you give. It refuses a request id that
 isn't a plain folder name, and a folder on the way that is a link leading
-outside. It doesn't commit or push anything.
+outside. Each file is checked again after it is written, and taken back if
+a folder was swapped for a link meanwhile. It doesn't commit or push
+anything.
 
 Worked example, exporting request #775 into a repository:
 
 ```bash
-swamp behavior run capture-spec-model export --input numbers='[775]' \
+swamp behavior run capture-spec-model export --input 'numbers:json=[775]' \
   --input folder=/path/to/repo
 ```
 

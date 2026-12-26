@@ -104,7 +104,11 @@ The agreed spec version and hash, who agreed it and when, and one line per confi
 
 ## Out of scope
 
-- Copying or updating spec files
+- Copying or updating spec files. Capture request #775
+  ([its agreed spec](spec/requests/72f8089c-a97c-4597-b5f3-0e9c43422e06/outcome-spec.v1.json))
+  supersedes this for its `export` method only: writing an agreed spec and
+  its provenance record into a folder given by input, without replacing any
+  file. Any other copying or updating is still out of scope.
 - Changing any request or agreement
 - Cloning repos to find copies
 

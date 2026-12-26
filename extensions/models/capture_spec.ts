@@ -854,42 +854,63 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const HOME_PATH =
   /(?:^|[^A-Za-z0-9_])(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/;
 
-/** Where the spec text holds an email address or a home-folder path. */
+/** The kinds of personal detail a piece of text holds. */
+function detailKinds(text: string): Finding["kind"][] {
+  const kinds: Finding["kind"][] = [];
+  if (HOME_PATH.test(text)) kinds.push("home path");
+  if (EMAIL.test(text)) kinds.push("email");
+  return kinds;
+}
+
+/**
+ * A finding's field path. A field name that isn't a plain name is shown by
+ * its position in its object, as `{N}`, so a name holding a detail is never
+ * repeated.
+ */
+function findingPath(parent: string, key: string, position: number): string {
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)) {
+    return parent === "" ? key : `${parent}.${key}`;
+  }
+  return `${parent}{${position}}`;
+}
+
+/** Where the spec, its field names included, holds an email address or a home-folder path. */
 function personalDetails(value: unknown, at: string, out: Finding[]): void {
+  const add = (field: string, text: string) => {
+    for (const kind of detailKinds(text)) {
+      if (!out.some((f) => f.field === field && f.kind === kind)) {
+        out.push({ field, kind });
+      }
+    }
+  };
   if (typeof value === "string") {
-    if (HOME_PATH.test(value)) out.push({ field: at, kind: "home path" });
-    if (EMAIL.test(value)) out.push({ field: at, kind: "email" });
+    add(at, value);
   } else if (Array.isArray(value)) {
     value.forEach((item, i) => personalDetails(item, fieldPath(at, i), out));
   } else if (isObject(value)) {
-    for (const key of Object.keys(value).sort()) {
-      personalDetails(value[key], fieldPath(at, key), out);
+    const keys = Object.keys(value);
+    for (const key of [...keys].sort()) {
+      const path = findingPath(at, key, keys.indexOf(key));
+      add(path, key);
+      personalDetails(value[key], path, out);
     }
-  }
-}
-
-/** The text of a file, or undefined when there is none. */
-async function readIfThere(path: string): Promise<string | undefined> {
-  try {
-    return await Deno.readTextFile(path);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return undefined;
-    throw error;
   }
 }
 
 /**
  * Make the folders `parts` under `folder` one at a time, each only after the
  * one above it is checked to be inside `realRoot`, so a symlink can't lead a
- * write elsewhere. Lists the folders it made, outermost first.
+ * write elsewhere. Gives the last folder's real path and the folders it made,
+ * outermost first.
  */
 async function makeInside(
   folder: string,
   realRoot: string,
   parts: string[],
-): Promise<{ dir: string; made: string[] }> {
+): Promise<{ dir: string; realDir: string; made: string[] }> {
   const made: string[] = [];
   let dir = folder;
+  let realDir = realRoot;
   try {
     for (const part of parts) {
       dir = `${dir}/${part}`;
@@ -900,7 +921,8 @@ async function makeInside(
         if (!(error instanceof Deno.errors.AlreadyExists)) throw error;
       }
       const inside = realRoot === "/" ? "/" : `${realRoot}/`;
-      if (!(await Deno.realPath(dir)).startsWith(inside)) {
+      realDir = await Deno.realPath(dir);
+      if (!realDir.startsWith(inside)) {
         throw new Error(
           `${parts.join("/")} leads outside ${folder}, so nothing was written`,
         );
@@ -910,28 +932,143 @@ async function makeInside(
     await removeFolders(made);
     throw error;
   }
-  return { dir, made };
+  return { dir, realDir, made };
 }
 
-/** Remove folders this run made, innermost first, if they are empty. */
+/** Remove folders this run made, innermost first, if they are still empty folders. */
 async function removeFolders(made: string[]): Promise<void> {
   for (const folder of [...made].reverse()) {
-    await Deno.remove(folder).catch(() => {});
+    try {
+      if ((await Deno.lstat(folder)).isDirectory) await Deno.remove(folder);
+    } catch {
+      // Not empty, gone, or replaced: leave it.
+    }
   }
 }
 
-/** Write `text` to `path` through a new temp file in the same folder, unless it is already there. */
-async function place(path: string, text: string): Promise<boolean> {
-  if (await readIfThere(path) === text) return false;
-  const temp = `${path}.${crypto.randomUUID()}.tmp`;
-  await Deno.writeTextFile(temp, text, { createNew: true });
+/** What is at a file's name: nothing, the same text, or other text. Anything but a plain file is refused. */
+async function present(
+  path: string,
+  text: string,
+): Promise<"absent" | "same" | "differs"> {
+  let info: Deno.FileInfo;
   try {
-    await Deno.rename(temp, path);
+    info = await Deno.lstat(path);
   } catch (error) {
-    await Deno.remove(temp).catch(() => {});
+    if (error instanceof Deno.errors.NotFound) return "absent";
     throw error;
   }
+  if (!info.isFile) {
+    throw new Error(`${path} is not a plain file, so nothing was written`);
+  }
+  return await Deno.readTextFile(path) === text ? "same" : "differs";
+}
+
+/** A file this run wrote under a temp name, to be linked to its real name. */
+interface Staged {
+  path: string;
+  text: string;
+  temp: string;
+  dev: number;
+  ino: number | null;
+  published: boolean;
+}
+
+/** True when `path` names the very file this run wrote as `s`. */
+async function isOurs(path: string, s: Staged): Promise<boolean> {
+  try {
+    const info = await Deno.lstat(path);
+    return info.isFile && s.ino !== null && info.ino === s.ino &&
+      info.dev === s.dev;
+  } catch {
+    return false;
+  }
+}
+
+/** True when `path`'s real path is the file of that name directly in `realDir`. */
+async function directlyIn(path: string, realDir: string): Promise<boolean> {
+  try {
+    return await Deno.realPath(path) ===
+      `${realDir}/${path.slice(path.lastIndexOf("/") + 1)}`;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Write `text` to a new temp file next to `path`, never through an existing
+ * name, then check that it reads back the same. The file is added to
+ * `staged` as soon as it exists, so it can be taken back.
+ */
+async function stage(
+  path: string,
+  text: string,
+  staged: Staged[],
+): Promise<void> {
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
+  const bytes = new TextEncoder().encode(text);
+  const file = await Deno.open(temp, { write: true, createNew: true });
+  try {
+    const info = await file.stat();
+    staged.push({
+      path,
+      text,
+      temp,
+      dev: info.dev,
+      ino: info.ino,
+      published: false,
+    });
+    for (let done = 0; done < bytes.length;) {
+      done += await file.write(bytes.subarray(done));
+    }
+  } finally {
+    file.close();
+  }
+  // Where the temp file landed is checked once it has its real name (see
+  // publish): a temp file that landed elsewhere can't be linked from here.
+  if (await Deno.readTextFile(temp) !== text) {
+    throw new Error(`${temp} didn't read back as written`);
+  }
+}
+
+/**
+ * Give a staged file its real name without replacing anything there, then
+ * check that the name is the file written, in `realDir`. Answers whether it
+ * published the file (false when the same text was put there meanwhile).
+ */
+async function publish(s: Staged, realDir: string): Promise<boolean> {
+  try {
+    await Deno.link(s.temp, s.path);
+  } catch (error) {
+    if (!(error instanceof Deno.errors.AlreadyExists)) throw error;
+    if (await present(s.path, s.text) === "same") return false;
+    throw new Error(
+      `a different file appeared at ${s.path} meanwhile; it was kept and nothing was written`,
+    );
+  }
+  s.published = true;
+  if (!(await isOurs(s.path, s)) || !(await directlyIn(s.path, realDir))) {
+    throw new Error(`${s.path} led outside the folder, so nothing was written`);
+  }
   return true;
+}
+
+/** Remove what this run wrote. Names anything it couldn't take back. */
+async function takeBack(staged: Staged[], all: boolean): Promise<string> {
+  const left: string[] = [];
+  for (const s of staged) {
+    const names = all && s.published ? [s.path, s.temp] : [s.temp];
+    for (const name of names) {
+      if (await isOurs(name, s)) {
+        await Deno.remove(name).catch(() => left.push(name));
+      } else if (name === s.path) {
+        left.push(name);
+      }
+    }
+  }
+  return left.length === 0
+    ? ""
+    : `; ${left.join(" and ")} could not be taken back`;
 }
 
 /** Export one request's agreed spec under `folder`. */
@@ -944,93 +1081,111 @@ async function exportOne(
   const live = await liveRequest(number);
   if (live.id === undefined) throw new Error(`#${number} has no request id.`);
   const id = live.id;
-  const t = target(number, live, version);
   const base = { number, requestId: id };
+  const notAgreed = (v: number | undefined): ExportItem => ({
+    ...base,
+    ...(v === undefined ? {} : { version: v }),
+    answer: "not agreed",
+    line: `#${number}${v === undefined ? "" : ` version ${v}`} is not agreed${
+      live.status === undefined ? "" : ` (status: ${live.status})`
+    }, so nothing was written.`,
+  });
+  // The status comes first: a request that isn't agreed is "not agreed",
+  // whatever version is named.
+  if (!EXPORTABLE.has(live.status ?? "")) return notAgreed(version);
+  const t = target(number, live, version);
   if (
-    !EXPORTABLE.has(live.status ?? "") || t.agreedHash === undefined ||
-    t.content === undefined || t.version === undefined
+    t.agreedHash === undefined || t.content === undefined ||
+    t.version === undefined
   ) {
-    return {
-      ...base,
-      ...(t.version === undefined ? {} : { version: t.version }),
-      answer: "not agreed",
-      line: `#${number}${
-        t.version === undefined ? "" : ` version ${t.version}`
-      } is not agreed${
-        live.status === undefined ? "" : ` (status: ${live.status})`
-      }, so nothing was written.`,
-    };
+    return notAgreed(t.version);
   }
+  const v = t.version;
+  const content = t.content;
+  const failed = (why: string): ExportItem => ({
+    ...base,
+    version: v,
+    answer: "failed",
+    reason: why,
+    line: `#${number} version ${v} failed: ${why}.`,
+  });
   if (!SAFE_ID.test(id) || id.includes("..")) {
-    throw new Error(`#${number} has a request id that isn't a folder name.`);
+    return failed("the request id isn't a folder name, so nothing was written");
+  }
+  if (live.title === undefined || live.title.trim() === "") {
+    return failed(
+      "the request has no title for its provenance record, so nothing was written",
+    );
+  }
+  const inTitle = detailKinds(live.title);
+  if (inTitle.length > 0) {
+    return failed(
+      `the request's title holds ${
+        inTitle.map((k) => k === "email" ? "an email address" : "a home path")
+          .join(" and ")
+      }, which its provenance record mustn't; revise the title in Capture and export again. Nothing was written`,
+    );
+  }
+  const agreedAt = live.agreements.findLast((a) => a.specVersion === v)
+    ?.agreedAt;
+  if (typeof agreedAt !== "string" || agreedAt === "") {
+    return failed(
+      "the agreement has no agreed date for the provenance record, so nothing was written",
+    );
   }
   const specHash = t.agreedHash;
-  const { dir, made } = await makeInside(folder, realRoot, [
+  // The exact object written must hash to the agreed hash: no field left
+  // out, and no part of it read as an outcome-spec document.
+  const computed = await sha256Hex(canonicalJson(content));
+  if (computed !== specHash) {
+    return failed(
+      `the agreed hash is ${specHash} but the stored content hashes to ${computed}; nothing was written or replaced`,
+    );
+  }
+  const specText = `${JSON.stringify(content, null, 2)}\n`;
+  const provText = `${
+    JSON.stringify(
+      { requestId: id, title: live.title, version: v, specHash, agreedAt },
+      null,
+      2,
+    )
+  }\n`;
+  const { dir, realDir, made } = await makeInside(folder, realRoot, [
     "spec",
     "requests",
     id,
   ]);
-  const removeMade = () => removeFolders(made);
-  const path = `${dir}/outcome-spec.v${t.version}.json`;
-  const provenancePath = `${dir}/outcome-spec.v${t.version}.provenance.json`;
-  const specText = `${JSON.stringify(t.content, null, 2)}\n`;
-  // Written to a temp file first and read back: the copy on disk is what
-  // must reproduce the agreed hash, before it replaces anything.
-  const temp = `${path}.${crypto.randomUUID()}.tmp`;
-  await Deno.writeTextFile(temp, specText, { createNew: true });
-  let computed: string;
+  const path = `${dir}/outcome-spec.v${v}.json`;
+  const provenancePath = `${dir}/outcome-spec.v${v}.provenance.json`;
+  const pair = [{ path, text: specText }, {
+    path: provenancePath,
+    text: provText,
+  }];
+  // Both files are written under temp names and checked before either gets
+  // its real name; nothing there already is ever replaced.
+  const staged: Staged[] = [];
+  let wrote = false;
   try {
-    const back = specFromText(await Deno.readTextFile(temp));
-    computed = typeof back === "string"
-      ? ""
-      : await sha256Hex(canonicalJson(hashed(back)));
-  } catch (error) {
-    await Deno.remove(temp).catch(() => {});
-    await removeMade();
-    throw error;
-  }
-  if (computed !== specHash) {
-    await Deno.remove(temp).catch(() => {});
-    await removeMade();
-    const reason =
-      `the agreed hash is ${specHash} but the stored content hashes to ${computed}`;
-    return {
-      ...base,
-      version: t.version,
-      answer: "failed",
-      reason,
-      line:
-        `#${number} version ${t.version} failed: ${reason}; no file was left.`,
-    };
-  }
-  let wrote: boolean;
-  try {
-    if (await readIfThere(path) === specText) {
-      await Deno.remove(temp);
-      wrote = false;
-    } else {
-      await Deno.rename(temp, path);
-      wrote = true;
+    const states: Array<"absent" | "same" | "differs"> = [];
+    for (const p of pair) states.push(await present(p.path, p.text));
+    const other = pair.find((_, i) => states[i] === "differs");
+    if (other) {
+      throw new Error(
+        `a different file is already at ${other.path}; it was kept and nothing was written`,
+      );
     }
+    for (const [i, p] of pair.entries()) {
+      if (states[i] === "absent") await stage(p.path, p.text, staged);
+    }
+    for (const s of staged) wrote = (await publish(s, realDir)) || wrote;
   } catch (error) {
-    await Deno.remove(temp).catch(() => {});
-    throw error;
+    const left = await takeBack(staged, true);
+    await removeFolders(made);
+    return failed(`${reason(error)}${left}`);
   }
-  const agreedAt = live.agreements.findLast((a) => a.specVersion === t.version)
-    ?.agreedAt;
-  const provenance = {
-    requestId: id,
-    title: live.title ?? "",
-    version: t.version,
-    specHash,
-    agreedAt: typeof agreedAt === "string" ? agreedAt : "",
-  };
-  wrote = (await place(
-    provenancePath,
-    `${JSON.stringify(provenance, null, 2)}\n`,
-  )) || wrote;
+  await takeBack(staged, false);
   const findings: Finding[] = [];
-  personalDetails(t.content, "", findings);
+  personalDetails(content, "", findings);
   const flagged = findings.length === 0
     ? ""
     : `; personal details to revise in the spec: ${
@@ -1038,13 +1193,13 @@ async function exportOne(
     }`;
   return {
     ...base,
-    version: t.version,
+    version: v,
     specHash,
     path,
     provenancePath,
     findings,
     answer: wrote ? "written" : "unchanged",
-    line: `#${number} version ${t.version} ${
+    line: `#${number} version ${v} ${
       wrote ? "written" : "unchanged"
     } at ${path}, hash ${specHash}${flagged}.`,
   };

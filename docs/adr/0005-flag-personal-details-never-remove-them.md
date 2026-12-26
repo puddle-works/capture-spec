@@ -3,14 +3,16 @@
 ## Status
 
 Accepted, 26 Dec 2026, for version 2026.12.26.2. Capture request #775 agreed
-this as choice T775-2 (a).
+this as choice T775-2 (a). How field names and the title are handled are choices
+made while building #775, where its spec doesn't say.
 
 ## Context
 
 `export` leaves out everything about the people on a request. A spec's own text
 can still hold an email address or a home-folder path. Removing them would
 change the content, and then the copy would no longer reproduce its agreed hash.
-Hand edits like that are what broke copies before.
+Hand edits like that are what broke copies before. The request's title is copied
+into the provenance record, which #775 says holds no names or emails.
 
 ## Decision
 
@@ -19,15 +21,28 @@ Hand edits like that are what broke copies before.
   (`/Users/<name>`, `/home/<name>` and `C:\Users\<name>`). Each string is
   checked at its field path, such as `scope.in[2]`, and the answer names the
   field and the kind, "email" or "home path".
+- Field names are scanned as well. A field name that isn't a plain word
+  (letters, digits, `_` and `$`, not starting with a digit) is shown in a field
+  path by its position in its object, as `{N}`, so a name holding a detail is
+  never repeated. A plain word can't hold an email address or a path.
 - The answer never repeats what was found, so the detail doesn't spread into
   records or logs.
-- A finding doesn't stop the export: the file is still written, and the outcome
-  owner revises the spec in Capture and agrees it again.
+- A finding in the spec doesn't stop the export: the file is still written, and
+  the outcome owner revises the spec in Capture and agrees it again.
+- The title is scanned the same way, but a finding there fails the request and
+  nothing is written. Leaving the title out or editing it would make the
+  provenance record say something Capture doesn't, so the title is revised in
+  Capture instead.
 
 ## Consequences
 
 - Every exported copy reproduces its agreed hash.
 - A spec that holds a personal detail is still copied with it until someone
   revises it. The answer says where to look.
-- The scan is a pattern match. It can miss a detail written in an unusual form,
-  and it can flag a string that only looks like one, such as an example address.
+- Only email addresses and home-folder paths are recognised. A person's name
+  written as plain words, in the spec, a field name or the title, is not, and no
+  pattern could tell it from other words. This is not a guarantee that no name
+  is ever copied.
+- The scan is a pattern match. It can miss an address or path written in an
+  unusual form, and it can flag a string that only looks like one, such as an
+  example address.
