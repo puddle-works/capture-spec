@@ -787,6 +787,248 @@ Deno.test("P1: a folder swapped for a link while a file is being linked into it 
   });
 });
 
+// --- Y579: shared fixes after the converge round on 26b6904 -------------------
+
+const LOCK_PATH = `/spec/requests/${ID}/export.lock`;
+
+Deno.test("P1-2: a run that finds another holding the request's lock fails, and the pair stays whole", async () => {
+  await withTempDir(async (dir) => {
+    // The reviewer's schedule: A pauses right after linking the spec, B runs
+    // to the end with a different title, then A resumes.
+    const link = Deno.link;
+    let b: Awaited<ReturnType<typeof behaviour.export>> | undefined;
+    using _ = stub(Deno, "link", async (from, to) => {
+      await link(from, to);
+      if (b === undefined && String(to).endsWith(".v3.json")) {
+        useCapture([request({ title: "Title B" })]);
+        b = await behaviour.export({ numbers: [140], folder: dir });
+      }
+    });
+    useCapture([request({ title: "Title A" })]);
+    const [a] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(a.answer, "written");
+    assertEquals(b![0].answer, "failed");
+    assertStringIncludes(b![0].reason!, `${dir}${LOCK_PATH}`);
+    const spec = JSON.parse(await Deno.readTextFile(`${dir}${SPEC_PATH}`));
+    const prov = JSON.parse(await Deno.readTextFile(`${dir}${PROV_PATH}`));
+    assertEquals(prov.title, "Title A");
+    assertEquals(prov.specHash, await hashOf(spec));
+    // The lock is gone once A is done.
+    assertEquals((await files(dir)).length, 5);
+  });
+});
+
+Deno.test("P1-2: a lock left by a stopped run is reported and never broken", async () => {
+  await withTempDir(async (dir) => {
+    await Deno.mkdir(`${dir}/spec/requests/${ID}`, { recursive: true });
+    await Deno.writeTextFile(`${dir}${LOCK_PATH}`, "");
+    useCapture([request()]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, `${dir}${LOCK_PATH}`);
+    assertEquals(await files(dir), [
+      "/spec/",
+      "/spec/requests/",
+      `/spec/requests/${ID}/`,
+      LOCK_PATH,
+    ]);
+  });
+});
+
+Deno.test("P1-2: a spec that a provenance record already there points to is never taken back", async () => {
+  await withTempDir(async (dir) => {
+    const link = Deno.link;
+    // Someone else puts a provenance record for the same spec in place just
+    // before this run links its own.
+    using _ = stub(Deno, "link", async (from, to) => {
+      if (String(to).endsWith(".provenance.json")) {
+        await Deno.writeTextFile(
+          String(to),
+          JSON.stringify({ requestId: ID, version: 3, specHash: HASH_V3 }),
+        );
+      }
+      await link(from, to);
+    });
+    useCapture([request()]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assert((await files(dir)).includes(SPEC_PATH), "the spec was taken back");
+    assertEquals(
+      await hashOf(JSON.parse(await Deno.readTextFile(`${dir}${SPEC_PATH}`))),
+      HASH_V3,
+    );
+  });
+});
+
+Deno.test("P1-2: a spec is still taken back when the provenance record there names another hash", async () => {
+  await withTempDir(async (dir) => {
+    const link = Deno.link;
+    const other = JSON.stringify({ specHash: "0".repeat(64) });
+    using _ = stub(Deno, "link", async (from, to) => {
+      if (String(to).endsWith(".provenance.json")) {
+        await Deno.writeTextFile(String(to), other);
+      }
+      await link(from, to);
+    });
+    useCapture([request()]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertEquals(await files(dir), [
+      "/spec/",
+      "/spec/requests/",
+      `/spec/requests/${ID}/`,
+      PROV_PATH,
+    ]);
+    assertEquals(await Deno.readTextFile(`${dir}${PROV_PATH}`), other);
+  });
+});
+
+Deno.test("P1-4: a title holding one of the request's own participant names fails without repeating it", async () => {
+  for (
+    const title of [
+      "Install the CLI pat example asked for",
+      "Robin Sample's CLI",
+    ]
+  ) {
+    await withTempDir(async (dir) => {
+      useCapture([request({ title })]);
+      const [item] = await behaviour.export({ numbers: [140], folder: dir });
+      assertEquals(item.answer, "failed");
+      assertStringIncludes(item.reason!, "title");
+      const answer = JSON.stringify(item).toLowerCase();
+      for (const name of ["pat example", "robin sample"]) {
+        assert(!answer.includes(name), `${name} is in the answer`);
+      }
+      assertEquals(await files(dir), []);
+    });
+  }
+});
+
+Deno.test("P1-4: a participant's email in the title fails even when it doesn't look like an address", async () => {
+  await withTempDir(async (dir) => {
+    const record = request({ title: "Ask PAT@intranet before installing" });
+    record.attributes.participants[0].email = "pat@intranet";
+    useCapture([record]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assert(!JSON.stringify(item).toLowerCase().includes("pat@intranet"));
+    assertEquals(await files(dir), []);
+  });
+});
+
+Deno.test("P1-4: an agreed date that isn't an ISO-8601 date-time fails without repeating it", async () => {
+  for (
+    const agreedAt of [
+      "pat@example.com",
+      "2026-02-30T00:00:00Z",
+      "26 Dec 2026",
+      "2026-11-29",
+    ]
+  ) {
+    await withTempDir(async (dir) => {
+      useCapture([request({
+        agreements: [{ specVersion: 3, agreedAt, specHash: HASH_V3 }],
+      })]);
+      const [item] = await behaviour.export({ numbers: [140], folder: dir });
+      assertEquals(item.answer, "failed", agreedAt);
+      assertStringIncludes(item.reason!, "agreed date");
+      assert(
+        !JSON.stringify(item).includes(agreedAt),
+        `${agreedAt} is in the answer`,
+      );
+      assertEquals(await files(dir), []);
+    });
+  }
+});
+
+Deno.test("P1-4: an agreed date with an offset is copied exactly as Capture holds it", async () => {
+  await withTempDir(async (dir) => {
+    const agreedAt = "2026-11-29T21:40:57+01:00";
+    useCapture([request({
+      agreements: [{ specVersion: 3, agreedAt, specHash: HASH_V3 }],
+    })]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "written");
+    const prov = JSON.parse(await Deno.readTextFile(`${dir}${PROV_PATH}`));
+    assertEquals(prov.agreedAt, agreedAt);
+  });
+});
+
+Deno.test("P2-5: temp files that can't be removed after a good run are named in the answer", async () => {
+  await withTempDir(async (dir) => {
+    const remove = Deno.remove;
+    using _ = stub(
+      Deno,
+      "remove",
+      (path, options) =>
+        String(path).endsWith(".tmp")
+          ? Promise.reject(new Deno.errors.PermissionDenied("denied"))
+          : remove(path, options),
+    );
+    useCapture([request()]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "written");
+    const temps = (await files(dir)).filter((f) => f.endsWith(".tmp"));
+    assertEquals(temps.length, 2);
+    const left = (item as { left?: string[] }).left;
+    assertEquals(left?.map((p) => p.slice(dir.length)).sort(), temps);
+    assertStringIncludes(item.line, "could not be removed");
+  });
+});
+
+Deno.test("P2-5: a temp file whose stat fails after open is removed, or named when it can't be", async () => {
+  for (const denyRemove of [false, true]) {
+    await withTempDir(async (dir) => {
+      const open = Deno.open;
+      const remove = Deno.remove;
+      let seen: string | undefined;
+      using _o = stub(Deno, "open", async (path, options) => {
+        const file = await open(path, options);
+        if (String(path).endsWith(".tmp") && seen === undefined) {
+          seen = String(path);
+          file.stat = () => Promise.reject(new Error("stat failed"));
+        }
+        return file;
+      });
+      using _r = stub(
+        Deno,
+        "remove",
+        (path, options) =>
+          denyRemove && String(path).endsWith(".tmp")
+            ? Promise.reject(new Deno.errors.PermissionDenied("denied"))
+            : remove(path, options),
+      );
+      useCapture([request()]);
+      const [item] = await behaviour.export({ numbers: [140], folder: dir });
+      assertEquals(item.answer, "failed");
+      assertStringIncludes(item.reason!, "stat failed");
+      const temps = (await files(dir)).filter((f) => f.endsWith(".tmp"));
+      if (denyRemove) {
+        assertEquals(temps, [seen!.slice(dir.length)]);
+        assertStringIncludes(item.reason!, seen!);
+      } else {
+        assertEquals(await files(dir), []);
+      }
+    });
+  }
+});
+
+Deno.test("P3: a folder whose filesystem has no hard links fails with a clear reason and writes nothing", async () => {
+  await withTempDir(async (dir) => {
+    using _ = stub(
+      Deno,
+      "link",
+      () =>
+        Promise.reject(new Deno.errors.NotSupported("operation not supported")),
+    );
+    useCapture([request()]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, "hard links");
+    assertEquals(await files(dir), []);
+  });
+});
+
 // --- Several requests, versions and failures ----------------------------------
 
 Deno.test("several requests each get an answer, and one failing doesn't stop the others", async () => {
