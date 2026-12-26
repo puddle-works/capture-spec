@@ -304,8 +304,436 @@ export async function run(
   return items;
 }
 
-/** What the run method calls. Tests swap `run` here to check the wiring without the real behaviour. */
-export const behaviour = { run, useReader };
+// --- verify and diff (Capture request #762) --------------------------------
+
+/** Arguments for `verify`: one request, its version, and optionally a file. */
+export const VerifyArgsSchema = z.object({
+  number: z.number().int().describe("The Capture request number to check."),
+  version: z.number().int().optional().describe(
+    "The spec version to check; default the latest agreed version.",
+  ),
+  file: z.string().min(1).optional().describe(
+    "A spec file to hash instead of the Capture record: a bare specification or an outcome-spec/v1 document.",
+  ),
+});
+/** The inputs of one verify run. */
+export type VerifyArgs = z.infer<typeof VerifyArgsSchema>;
+
+/** A full commit ID: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits. */
+const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Arguments for `diff`: one request, and a copy of its spec in a repo at a commit. */
+export const DiffArgsSchema = z.object({
+  number: z.number().int().describe("The Capture request number to compare."),
+  version: z.number().int().optional().describe(
+    "The agreed spec version to compare with; default the latest agreed version.",
+  ),
+  repo: z.string().min(1).describe("The git repository that holds the copy."),
+  commit: z.string().regex(FULL_COMMIT, "Give a full commit ID.").describe(
+    "The full commit ID to read the copy at.",
+  ),
+  path: z.string().min(1).describe(
+    "The copy's path in the repository: a bare specification or an outcome-spec/v1 document.",
+  ),
+});
+/** The inputs of one diff run. */
+export type DiffArgs = z.infer<typeof DiffArgsSchema>;
+
+/** What a spec check concluded. */
+export const VerdictSchema = z.enum([
+  "match",
+  "mismatch",
+  "not agreed",
+  "unreadable",
+]);
+
+/** The one line verify answers: hashes, version and where the content came from. */
+export const VerdictItemSchema = z.object({
+  verdict: VerdictSchema,
+  line: z.string(),
+  number: z.number().int(),
+  version: z.number().int().optional(),
+  status: z.string().optional(),
+  source: z.string(),
+  storedHash: z.string().optional(),
+  computedHash: z.string().optional(),
+  reason: z.string().optional(),
+});
+/** The one line verify answers. */
+export type VerdictItem = z.infer<typeof VerdictItemSchema>;
+
+/** One line of a diff: a differing field, "no differences", or why there is no diff. */
+export const DiffItemSchema = z.object({
+  kind: z.enum(["field", "same", "not agreed", "unreadable"]),
+  line: z.string(),
+  number: z.number().int(),
+  version: z.number().int().optional(),
+  source: z.string(),
+  field: z.string().optional(),
+  /** The agreed value as JSON text; absent when the agreed spec lacks the field. */
+  agreedValue: z.string().optional(),
+  /** The copy's value as JSON text; absent when the copy lacks the field. */
+  copyValue: z.string().optional(),
+  reason: z.string().optional(),
+});
+/** One line of a diff. */
+export type DiffItem = z.infer<typeof DiffItemSchema>;
+
+/** One verify run's result. Holds hashes, versions and paths, never people. */
+export const VerifyResultSchema = z.object({
+  args: VerifyArgsSchema,
+  items: z.array(VerdictItemSchema),
+  ranAt: z.iso.datetime(),
+});
+/** One verify run's result. */
+export type VerifyResult = z.infer<typeof VerifyResultSchema>;
+
+/** One diff run's result. Holds field paths and spec text, never people. */
+export const DiffResultSchema = z.object({
+  args: DiffArgsSchema,
+  items: z.array(DiffItemSchema),
+  ranAt: z.iso.datetime(),
+});
+/** One diff run's result. */
+export type DiffResult = z.infer<typeof DiffResultSchema>;
+
+interface LiveRequest {
+  status?: string;
+  specifications: Array<{ version: number; content: Record<string, unknown> }>;
+  agreements: Array<{ specVersion: number; specHash: string }>;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The request's spec versions and agreements from Capture's `request` record. */
+async function liveRequest(number: number): Promise<LiveRequest> {
+  const records = await readData(CAPTURE, REQUEST_SPEC);
+  const found = records
+    .map((record) => record.attributes)
+    .find((a) => isObject(a) && a.number === number) as
+      | Record<string, unknown>
+      | undefined;
+  if (!found) throw new Error(`Capture has no request #${number}.`);
+  const specifications =
+    (Array.isArray(found.specifications) ? found.specifications : [])
+      .filter((s): s is { version: number; content: Record<string, unknown> } =>
+        isObject(s) && Number.isInteger(s.version) && isObject(s.content)
+      );
+  const agreements = (Array.isArray(found.agreements) ? found.agreements : [])
+    .filter((a): a is { specVersion: number; specHash: string } =>
+      isObject(a) && Number.isInteger(a.specVersion) &&
+      typeof a.specHash === "string"
+    );
+  return {
+    ...(typeof found.status === "string" ? { status: found.status } : {}),
+    specifications,
+    agreements,
+  };
+}
+
+/** The version a run is about, its content, and its agreed hash if agreed. */
+interface Target {
+  version?: number;
+  content?: Record<string, unknown>;
+  agreedHash?: string;
+}
+
+/**
+ * The named version, or else the latest agreed one, or, with none agreed,
+ * the latest version there is (so a proposal's hash can be checked).
+ */
+function target(
+  number: number,
+  live: LiveRequest,
+  version: number | undefined,
+): Target {
+  const agreedVersions = live.agreements.map((a) => a.specVersion);
+  const chosen = version ??
+    (agreedVersions.length > 0
+      ? Math.max(...agreedVersions)
+      : live.specifications.length > 0
+      ? Math.max(...live.specifications.map((s) => s.version))
+      : undefined);
+  if (chosen === undefined) return {};
+  const spec = live.specifications.find((s) => s.version === chosen);
+  if (!spec) throw new Error(`#${number} has no version ${chosen}.`);
+  const agreement = live.agreements.findLast((a) => a.specVersion === chosen);
+  return {
+    version: chosen,
+    content: spec.content,
+    ...(agreement ? { agreedHash: agreement.specHash } : {}),
+  };
+}
+
+/** The spec content a file's text holds: the specification part of an outcome-spec/v1 document, or the whole object. */
+function specFromText(text: string): Record<string, unknown> | string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return reason(error);
+  }
+  if (!isObject(parsed)) return "not a JSON object";
+  const spec = Object.hasOwn(parsed, "specification") ||
+      Object.hasOwn(parsed, "format")
+    ? parsed.specification
+    : parsed;
+  if (!isObject(spec)) return "no specification";
+  return spec;
+}
+
+/** Hashed content: the spec without version and changeSummary. */
+function hashed(spec: Record<string, unknown>): Record<string, unknown> {
+  const content: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(spec)) {
+    if (key !== "version" && key !== "changeSummary") content[key] = value;
+  }
+  return content;
+}
+
+/**
+ * Recompute a request's spec hash from the live Capture record, or from a
+ * file, and compare it with the agreed hash.
+ */
+export async function verify(args: VerifyArgs): Promise<VerdictItem[]> {
+  const { number } = args;
+  let fileSpec: Record<string, unknown> | string | undefined;
+  if (args.file !== undefined) {
+    let text: string;
+    try {
+      text = await Deno.readTextFile(args.file);
+    } catch (error) {
+      throw new Error(
+        error instanceof Deno.errors.NotFound
+          ? `${args.file}: not found.`
+          : `${args.file}: ${reason(error)}`,
+      );
+    }
+    fileSpec = specFromText(text);
+  }
+  const live = await liveRequest(number);
+  const t = target(number, live, args.version);
+  const source = args.file ?? "the Capture record";
+  const base = {
+    number,
+    source,
+    ...(t.version === undefined ? {} : { version: t.version }),
+    ...(live.status === undefined ? {} : { status: live.status }),
+  };
+  const label = t.version === undefined
+    ? `#${number}`
+    : `#${number} version ${t.version}`;
+  if (typeof fileSpec === "string") {
+    return [{
+      ...base,
+      verdict: "unreadable",
+      reason: fileSpec,
+      line: `${source}: unreadable (${fileSpec}).`,
+    }];
+  }
+  const content = fileSpec ?? t.content;
+  const computedHash = content === undefined
+    ? undefined
+    : await sha256Hex(canonicalJson(hashed(content)));
+  if (t.agreedHash === undefined) {
+    return [{
+      ...base,
+      verdict: "not agreed",
+      ...(computedHash === undefined ? {} : { computedHash }),
+      line: `${label} is not agreed${
+        live.status === undefined ? "" : ` (status: ${live.status})`
+      }${
+        computedHash === undefined
+          ? "; it has no spec yet."
+          : `; ${source} hashes to ${computedHash}.`
+      }`,
+    }];
+  }
+  const storedHash = t.agreedHash;
+  if (computedHash === storedHash) {
+    return [{
+      ...base,
+      verdict: "match",
+      storedHash,
+      computedHash,
+      line: `${label}: match, hash ${storedHash} (recomputed from ${source}).`,
+    }];
+  }
+  return [{
+    ...base,
+    verdict: "mismatch",
+    storedHash,
+    ...(computedHash === undefined ? {} : { computedHash }),
+    line:
+      `${label}: mismatch, agreed hash ${storedHash}, recomputed hash ${computedHash} from ${source}.`,
+  }];
+}
+
+/** How a field is named in a diff: `scope.in[2]`, `acceptanceCriteria[0].text`. */
+function fieldPath(parent: string, key: string | number): string {
+  if (typeof key === "number") return `${parent}[${key}]`;
+  const name = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)
+    ? key
+    : JSON.stringify(key);
+  if (name !== key) return `${parent}[${name}]`;
+  return parent === "" ? key : `${parent}.${key}`;
+}
+
+type Difference = { field: string; agreed?: unknown; copy?: unknown };
+
+/** Every leaf where two values differ, walking objects by key and arrays by position. */
+function differences(
+  agreed: unknown,
+  copy: unknown,
+  at: string,
+  out: Difference[],
+): void {
+  const bothArrays = Array.isArray(agreed) && Array.isArray(copy);
+  const bothObjects = isObject(agreed) && isObject(copy);
+  if (bothArrays) {
+    const a = agreed as unknown[];
+    const c = copy as unknown[];
+    for (let i = 0; i < Math.max(a.length, c.length); i++) {
+      if (i >= a.length) out.push({ field: fieldPath(at, i), copy: c[i] });
+      else if (i >= c.length) {
+        out.push({ field: fieldPath(at, i), agreed: a[i] });
+      } else differences(a[i], c[i], fieldPath(at, i), out);
+    }
+    return;
+  }
+  if (bothObjects) {
+    const a = agreed as Record<string, unknown>;
+    const c = copy as Record<string, unknown>;
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(c)])].sort();
+    for (const key of keys) {
+      if (!Object.hasOwn(c, key)) {
+        out.push({ field: fieldPath(at, key), agreed: a[key] });
+      } else if (!Object.hasOwn(a, key)) {
+        out.push({ field: fieldPath(at, key), copy: c[key] });
+      } else differences(a[key], c[key], fieldPath(at, key), out);
+    }
+    return;
+  }
+  if (canonicalJson(agreed) !== canonicalJson(copy)) {
+    out.push({ field: at, agreed, copy });
+  }
+}
+
+/** Run git read-only in a repository; the output, or why it failed. */
+async function gitRead(
+  repo: string,
+  args: string[],
+): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  let out: Deno.CommandOutput;
+  try {
+    out = await new Deno.Command("git", {
+      args,
+      cwd: repo,
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+  } catch (error) {
+    return { ok: false, error: reason(error) };
+  }
+  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  return out.success
+    ? { ok: true, text: decode(out.stdout) }
+    : { ok: false, error: decode(out.stderr).trim() };
+}
+
+/** The copy's text at a commit, read with git show. Throws with the reason. */
+async function copyAt(args: DiffArgs): Promise<string> {
+  const exists = await gitRead(args.repo, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `${args.commit}^{commit}`,
+  ]);
+  if (!exists.ok) {
+    throw new Error(
+      exists.error === ""
+        ? `unknown commit ${args.commit} in ${args.repo}.`
+        : `${args.repo}: cannot read commit ${args.commit} (${exists.error}).`,
+    );
+  }
+  const copy = await gitRead(args.repo, [
+    "show",
+    "--no-textconv",
+    `${args.commit}:${args.path}`,
+  ]);
+  if (!copy.ok) {
+    throw new Error(
+      `${args.path} is not in commit ${args.commit} (${copy.error}).`,
+    );
+  }
+  return copy.text;
+}
+
+/** One line's text for a value, short enough to read. */
+function shown(value: unknown): string {
+  return value === undefined ? "absent" : JSON.stringify(value);
+}
+
+/**
+ * Compare a copy of a request's spec, read with git show at a full commit
+ * ID, with the live agreed spec, listing each differing field.
+ */
+export async function diff(args: DiffArgs): Promise<DiffItem[]> {
+  const { number } = args;
+  const text = await copyAt(args);
+  const live = await liveRequest(number);
+  const t = target(number, live, args.version);
+  const source = `${args.commit}:${args.path}`;
+  const base = {
+    number,
+    source,
+    ...(t.version === undefined ? {} : { version: t.version }),
+  };
+  const label = t.version === undefined
+    ? `#${number}`
+    : `#${number} version ${t.version}`;
+  if (t.agreedHash === undefined || t.content === undefined) {
+    return [{
+      ...base,
+      kind: "not agreed",
+      line: `${label} is not agreed, so there is nothing to compare with.`,
+    }];
+  }
+  const copy = specFromText(text);
+  if (typeof copy === "string") {
+    return [{
+      ...base,
+      kind: "unreadable",
+      reason: copy,
+      line: `${source}: unreadable (${copy}).`,
+    }];
+  }
+  const found: Difference[] = [];
+  differences(hashed(t.content), hashed(copy), "", found);
+  if (found.length === 0) {
+    return [{
+      ...base,
+      kind: "same",
+      line: `${source}: no differences from ${label}.`,
+    }];
+  }
+  return found.map((d) => ({
+    ...base,
+    kind: "field" as const,
+    field: d.field,
+    ...(d.agreed === undefined
+      ? {}
+      : { agreedValue: JSON.stringify(d.agreed) }),
+    ...(d.copy === undefined ? {} : { copyValue: JSON.stringify(d.copy) }),
+    line: `${d.field}: agreed ${shown(d.agreed)}, copy ${shown(d.copy)}.`,
+  }));
+}
+
+/** What the methods call. Tests swap them here to check the wiring without the real behaviour. */
+export const behaviour = { run, verify, diff, useReader };
 
 interface MethodContext {
   globalArgs: GlobalArgs;
@@ -317,16 +745,50 @@ interface MethodContext {
   ) => Promise<{ name: string }>;
 }
 
-/** The `@puddleworks/capture-spec` model: one `run` method that writes one result. */
+/** Give the behaviour the context's reader of other models' data. */
+function useContextReader(context: MethodContext): void {
+  const reader = context.readModelData;
+  behaviour.useReader((modelName, specName) =>
+    reader ? reader(modelName, specName) : Promise.resolve([])
+  );
+}
+
+/**
+ * The `@puddleworks/capture-spec` model: `run` checks configured copies,
+ * `verify` recomputes a spec's hash, and `diff` lists the fields a copy at a
+ * commit changes. Each writes one result; a run that fails writes nothing.
+ */
 export const model = {
   type: "@puddleworks/capture-spec",
-  version: "2026.12.10.1",
+  version: "2026.12.26.1",
   globalArguments: GlobalArgsSchema,
+  upgrades: [
+    {
+      toVersion: "2026.12.26.1",
+      description:
+        "Adds the verify and diff methods. No setting is added, removed or renamed.",
+      upgradeAttributes: (old: Record<string, unknown>) => old,
+    },
+  ],
   resources: {
     result: {
       description:
         "The agreed spec version and hash, who agreed it and when, and one line per configured folder: the copy matches, differs (naming its version) or is missing.",
       schema: ResultSchema,
+      lifetime: "infinite" as const,
+      garbageCollection: 20,
+    },
+    verification: {
+      description:
+        "One verdict on a request's spec: match, mismatch (with both hashes), not agreed, or unreadable with the reason.",
+      schema: VerifyResultSchema,
+      lifetime: "infinite" as const,
+      garbageCollection: 20,
+    },
+    diff: {
+      description:
+        "Each field where a copy at a commit differs from the agreed spec, with both values, or 'no differences'.",
+      schema: DiffResultSchema,
       lifetime: "infinite" as const,
       garbageCollection: 20,
     },
@@ -337,13 +799,46 @@ export const model = {
         "Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches.",
       arguments: RunArgsSchema,
       execute: async (args: RunArgs, context: MethodContext) => {
-        const reader = context.readModelData;
-        behaviour.useReader((modelName, specName) =>
-          reader ? reader(modelName, specName) : Promise.resolve([])
-        );
+        useContextReader(context);
         const items = await behaviour.run(args, context.globalArgs);
         const result: Result = { args, items, ranAt: new Date().toISOString() };
         const handle = await context.writeResource("result", "result", result);
+        return { dataHandles: [handle] };
+      },
+    },
+    verify: {
+      description:
+        "Recompute the canonical SHA-256 of a request's spec, from the live Capture record or a file, and compare it with the agreed hash.",
+      arguments: VerifyArgsSchema,
+      execute: async (args: VerifyArgs, context: MethodContext) => {
+        useContextReader(context);
+        const items = await behaviour.verify(args);
+        const result: VerifyResult = {
+          args,
+          items,
+          ranAt: new Date().toISOString(),
+        };
+        const handle = await context.writeResource(
+          "verification",
+          "verification",
+          result,
+        );
+        return { dataHandles: [handle] };
+      },
+    },
+    diff: {
+      description:
+        "Read a copy of a request's spec with git show at a full commit ID and list each field that differs from the live agreed spec, with both values.",
+      arguments: DiffArgsSchema,
+      execute: async (args: DiffArgs, context: MethodContext) => {
+        useContextReader(context);
+        const items = await behaviour.diff(args);
+        const result: DiffResult = {
+          args,
+          items,
+          ranAt: new Date().toISOString(),
+        };
+        const handle = await context.writeResource("diff", "diff", result);
         return { dataHandles: [handle] };
       },
     },
