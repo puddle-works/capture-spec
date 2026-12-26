@@ -62,6 +62,8 @@ type Overrides = {
   id?: string;
   number?: number;
   status?: string;
+  /** null leaves the title out. */
+  title?: string | null;
   specifications?: unknown[];
   agreements?: unknown[];
 };
@@ -74,7 +76,9 @@ function request(o: Overrides = {}) {
     attributes: {
       id,
       number: o.number ?? 140,
-      title: "Install a pinned CLI with verification",
+      ...(o.title === null
+        ? {}
+        : { title: o.title ?? "Install a pinned CLI with verification" }),
       status: o.status ?? "building",
       outcomeOwnerId: "user-owner",
       participants: [
@@ -288,6 +292,9 @@ Deno.test("AC3: a failed request leaves an earlier good copy alone", async () =>
     })]);
     const [item] = await behaviour.export({ numbers: [140], folder: dir });
     assertEquals(item.answer, "failed");
+    // A copy was already there, so the answer mustn't claim no file is left.
+    assert(!item.line.includes("no file was left"), item.line);
+    assertStringIncludes(item.line, "nothing was written");
     assertEquals(await Deno.readTextFile(`${dir}${SPEC_PATH}`), before);
     assertEquals(await files(dir), [
       "/spec/",
@@ -413,17 +420,370 @@ Deno.test("AC5: running twice answers 'unchanged' the second time and keeps the 
   });
 });
 
-Deno.test("a hand-edited copy already there is replaced by the agreed one", async () => {
+Deno.test("a different copy already there is kept: the request fails and nothing is replaced", async () => {
   await withTempDir(async (dir) => {
     useCapture([request({ status: "agreed" })]);
     await behaviour.export({ numbers: [140], folder: dir });
     // Only the spec copy is edited by hand; its provenance record is as written.
-    const edited = { version: 3, ...contentV3() };
-    await Deno.writeTextFile(`${dir}${SPEC_PATH}`, JSON.stringify(edited));
+    const edited = JSON.stringify({ version: 3, ...contentV3() });
+    await Deno.writeTextFile(`${dir}${SPEC_PATH}`, edited);
+    const prov = await Deno.readTextFile(`${dir}${PROV_PATH}`);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, `${dir}${SPEC_PATH}`);
+    assertStringIncludes(item.reason!, "kept");
+    assertEquals(await Deno.readTextFile(`${dir}${SPEC_PATH}`), edited);
+    assertEquals(await Deno.readTextFile(`${dir}${PROV_PATH}`), prov);
+    assertEquals((await files(dir)).length, 5);
+  });
+});
+
+Deno.test("a different provenance record already there is kept too, and no spec is added", async () => {
+  await withTempDir(async (dir) => {
+    useCapture([request()]);
+    await Deno.mkdir(`${dir}/spec/requests/${ID}`, { recursive: true });
+    await Deno.writeTextFile(`${dir}${PROV_PATH}`, "someone's own notes\n");
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, `${dir}${PROV_PATH}`);
+    assertEquals(
+      await Deno.readTextFile(`${dir}${PROV_PATH}`),
+      "someone's own notes\n",
+    );
+    assertEquals(await files(dir), [
+      "/spec/",
+      "/spec/requests/",
+      `/spec/requests/${ID}/`,
+      PROV_PATH,
+    ]);
+  });
+});
+
+Deno.test("a link at the copy's name is refused even when it leads to an identical file", async () => {
+  await withTempDir(async (outer) => {
+    const folder = `${outer}/repo`;
+    const elsewhere = `${outer}/elsewhere`;
+    await Deno.mkdir(folder);
+    await Deno.mkdir(elsewhere);
+    useCapture([request()]);
+    await behaviour.export({ numbers: [140], folder });
+    const text = await Deno.readTextFile(`${folder}${SPEC_PATH}`);
+    await Deno.writeTextFile(`${elsewhere}/copy.json`, text);
+    await Deno.remove(`${folder}${SPEC_PATH}`);
+    await Deno.symlink(`${elsewhere}/copy.json`, `${folder}${SPEC_PATH}`);
+    const [item] = await behaviour.export({ numbers: [140], folder });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, "not a plain file");
+    assert((await Deno.lstat(`${folder}${SPEC_PATH}`)).isSymlink);
+    assertEquals(await files(elsewhere), ["/copy.json"]);
+  });
+});
+
+// --- Review round on 4f0ab45 ------------------------------------------------
+
+Deno.test("P1: a request title holding an email or a home path is refused and never written", async () => {
+  for (
+    const title of [
+      "Install a CLI for Pat Example <pat@example.com>",
+      "Install the CLI kept in /home/pat/bin",
+    ]
+  ) {
+    await withTempDir(async (dir) => {
+      useCapture([request({ title })]);
+      const [item] = await behaviour.export({ numbers: [140], folder: dir });
+      assertEquals(item.answer, "failed");
+      assertStringIncludes(item.reason!, "title");
+      const answer = JSON.stringify(item);
+      for (const detail of ["pat@example.com", "/home/pat", "Pat Example"]) {
+        assert(!answer.includes(detail), `${detail} is in the answer`);
+      }
+      assertEquals(await files(dir), []);
+    });
+  }
+});
+
+Deno.test("P1: a field name holding an email or home path is flagged without repeating it", async () => {
+  await withTempDir(async (dir) => {
+    const content: Record<string, unknown> = {
+      ...contentV3(),
+      "pat@example.com": "Ask pat@example.com first",
+      notes: { "/home/pat/x": "ok", plain: "fine" },
+    };
+    const hash = await hashOf(content);
+    useCapture([request({
+      specifications: [{ version: 3, status: "agreed", content }],
+      agreements: [{ specVersion: 3, agreedAt: AGREED_AT, specHash: hash }],
+    })]);
     const [item] = await behaviour.export({ numbers: [140], folder: dir });
     assertEquals(item.answer, "written");
-    const written = JSON.parse(await Deno.readTextFile(`${dir}${SPEC_PATH}`));
-    assertEquals(written, contentV3());
+    const at = Object.keys(content).indexOf("pat@example.com");
+    assertEquals(item.findings, [
+      { field: "notes{0}", kind: "home path" },
+      { field: `{${at}}`, kind: "email" },
+    ]);
+    const answer = JSON.stringify(item);
+    for (const detail of ["pat@", "/home/pat"]) {
+      assert(!answer.includes(detail), `${detail} is in the answer`);
+    }
+  });
+});
+
+Deno.test("P3: a request with no title or no agreed date fails with the reason and writes nothing", async () => {
+  for (
+    const [o, why] of [
+      [{ title: null }, "title"],
+      [{ agreements: [{ specVersion: 3, specHash: HASH_V3 }] }, "agreed date"],
+    ] as Array<[Overrides, string]>
+  ) {
+    await withTempDir(async (dir) => {
+      useCapture([request(o)]);
+      const [item] = await behaviour.export({ numbers: [140], folder: dir });
+      assertEquals(item.answer, "failed");
+      assertStringIncludes(item.reason!, why);
+      assertEquals(await files(dir), []);
+    });
+  }
+});
+
+/** Make `fn` throw for calls whose destination is the provenance record's real name. */
+function failProvenancePublish() {
+  const fail = (_from: string | URL, to: string | URL) => {
+    if (String(to).endsWith(".provenance.json")) {
+      return Promise.reject(new Error("disk full"));
+    }
+    return undefined;
+  };
+  const link = Deno.link, rename = Deno.rename;
+  const a = stub(Deno, "link", (f, t) => fail(f, t) ?? link(f, t));
+  const b = stub(Deno, "rename", (f, t) => fail(f, t) ?? rename(f, t));
+  return { [Symbol.dispose]: () => (a.restore(), b.restore()) };
+}
+
+Deno.test("P1: when the provenance record can't be published, the new spec is taken back too", async () => {
+  await withTempDir(async (dir) => {
+    useCapture([request()]);
+    using _ = failProvenancePublish();
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, "disk full");
+    assertEquals(await files(dir), []);
+  });
+});
+
+Deno.test("P1: a folder where the provenance record goes fails the request before any spec is written", async () => {
+  await withTempDir(async (dir) => {
+    useCapture([request()]);
+    await Deno.mkdir(`${dir}${PROV_PATH}`, { recursive: true });
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, "not a plain file");
+    assertEquals(await files(dir), [
+      "/spec/",
+      "/spec/requests/",
+      `/spec/requests/${ID}/`,
+      `${PROV_PATH}/`,
+    ]);
+  });
+});
+
+Deno.test("P1: a run stopped between the two files is completed by the next run", async () => {
+  await withTempDir(async (dir) => {
+    useCapture([request()]);
+    await behaviour.export({ numbers: [140], folder: dir });
+    const prov = await Deno.readTextFile(`${dir}${PROV_PATH}`);
+    await Deno.remove(`${dir}${PROV_PATH}`);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "written");
+    assertEquals(await Deno.readTextFile(`${dir}${PROV_PATH}`), prov);
+  });
+});
+
+Deno.test("P1: two runs at once with different snapshots leave one matching pair", async () => {
+  await withTempDir(async (dir) => {
+    const other = contentV3();
+    other.desiredOutcome = "A different snapshot of version 3.";
+    const snapshots = [
+      request(),
+      request({
+        specifications: [{ version: 3, status: "agreed", content: other }],
+        agreements: [{
+          specVersion: 3,
+          agreedAt: AGREED_AT,
+          specHash: await hashOf(other),
+        }],
+      }),
+    ];
+    let calls = 0;
+    behaviour.useReader((_m, spec) =>
+      Promise.resolve(
+        spec === "request"
+          ? [snapshots[calls++ % 2]] as Array<
+            { name: string; attributes: unknown }
+          >
+          : [],
+      )
+    );
+    const runs = await Promise.all([
+      behaviour.export({ numbers: [140], folder: dir }),
+      behaviour.export({ numbers: [140], folder: dir }),
+    ]);
+    assertEquals(runs.map(([i]) => i.answer).sort(), ["failed", "written"]);
+    const spec = JSON.parse(await Deno.readTextFile(`${dir}${SPEC_PATH}`));
+    const prov = JSON.parse(await Deno.readTextFile(`${dir}${PROV_PATH}`));
+    assertEquals(prov.specHash, await hashOf(spec));
+    assertEquals((await files(dir)).length, 5);
+  });
+});
+
+Deno.test("P2: the written object itself must hash to the agreed hash, with no field left out", async () => {
+  await withTempDir(async (dir) => {
+    // Hashing with version left out would match; the file would not.
+    const content = { version: 3, ...contentV3() };
+    useCapture([request({
+      specifications: [{ version: 3, status: "agreed", content }],
+    })]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, HASH_V3);
+    assertStringIncludes(item.reason!, await hashOf(content));
+    assertEquals(await files(dir), []);
+  });
+});
+
+Deno.test("P2: a spec with its own format and specification fields is hashed as it is", async () => {
+  await withTempDir(async (dir) => {
+    const content: Record<string, unknown> = {
+      ...contentV3(),
+      format: "a field of the spec",
+      specification: { note: "also a field" },
+    };
+    const hash = await hashOf(content);
+    useCapture([request({
+      specifications: [{ version: 3, status: "agreed", content }],
+      agreements: [{ specVersion: 3, agreedAt: AGREED_AT, specHash: hash }],
+    })]);
+    const [item] = await behaviour.export({ numbers: [140], folder: dir });
+    assertEquals(item.answer, "written");
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${dir}${SPEC_PATH}`)),
+      content,
+    );
+  });
+});
+
+Deno.test("P2: an unagreed request naming a version it doesn't have is not agreed", async () => {
+  await withTempDir(async (dir) => {
+    useCapture([request({
+      status: "draft",
+      specifications: [{
+        version: 1,
+        status: "proposed",
+        content: contentV3(),
+      }],
+      agreements: [],
+    })]);
+    const [item] = await behaviour.export({
+      numbers: [140],
+      version: 9,
+      folder: dir,
+    });
+    assertEquals(item.answer, "not agreed");
+    assertEquals(await files(dir), []);
+  });
+});
+
+const FS_CALLS = [
+  "realPath",
+  "lstat",
+  "stat",
+  "readTextFile",
+  "writeTextFile",
+  "open",
+  "link",
+  "rename",
+  "remove",
+  "mkdir",
+] as const;
+
+Deno.test("P1: swapping the folder, or one above it, for a link before any file operation never writes outside", async () => {
+  const real = Object.fromEntries(FS_CALLS.map((k) => [k, Deno[k]])) as {
+    [K in (typeof FS_CALLS)[number]]: (typeof Deno)[K];
+  };
+  for (const which of [`spec/requests/${ID}`, "spec"]) {
+    for (let n = 1;; n++) {
+      let seen = 0;
+      let swapped = false;
+      await withTempDir(async (outer) => {
+        const folder = `${outer}/repo`;
+        const elsewhere = `${outer}/elsewhere`;
+        await real.mkdir(folder);
+        await real.mkdir(elsewhere);
+        const swap = async () => {
+          const at = `${folder}/${which}`;
+          try {
+            await real.rename(at, `${at}.moved`);
+          } catch (error) {
+            if (!(error instanceof Deno.errors.NotFound)) throw error;
+          }
+          await Deno.symlink(elsewhere, at);
+        };
+        const stubs = FS_CALLS.map((k) =>
+          stub(
+            Deno,
+            k,
+            // deno-lint-ignore no-explicit-any
+            (async (...args: any[]) => {
+              if (String(args[0]).includes(`${folder}/spec`) && ++seen === n) {
+                swapped = true;
+                await swap();
+              }
+              // deno-lint-ignore no-explicit-any
+              return await (real[k] as any)(...args);
+              // deno-lint-ignore no-explicit-any
+            }) as any,
+          )
+        );
+        try {
+          useCapture([request()]);
+          const [item] = await behaviour.export({ numbers: [140], folder });
+          assert(
+            item.answer === "written" || item.answer === "failed",
+            `swap ${which} at ${n}: ${item.answer}`,
+          );
+        } finally {
+          stubs.forEach((s) => s.restore());
+        }
+        assertEquals(await files(elsewhere), [], `swap ${which} at call ${n}`);
+      });
+      if (!swapped) break;
+    }
+  }
+});
+
+Deno.test("P1: a folder swapped for a link while a file is being linked into it is caught and the file taken back", async () => {
+  await withTempDir(async (outer) => {
+    const folder = `${outer}/repo`;
+    const elsewhere = `${outer}/elsewhere`;
+    await Deno.mkdir(folder);
+    await Deno.mkdir(elsewhere);
+    const link = Deno.link;
+    let swapped = false;
+    // Models the swap landing inside the link call: the source is found in
+    // the checked folder, the new name in the swapped one.
+    using _ = stub(Deno, "link", async (from, to) => {
+      if (swapped) return await link(from, to);
+      swapped = true;
+      const at = `${folder}/spec/requests/${ID}`;
+      await Deno.rename(at, `${at}.moved`);
+      await Deno.symlink(elsewhere, at);
+      return await link(String(from).replace(at, `${at}.moved`), to);
+    });
+    useCapture([request()]);
+    const [item] = await behaviour.export({ numbers: [140], folder });
+    assert(swapped);
+    assertEquals(item.answer, "failed");
+    assertStringIncludes(item.reason!, "outside");
+    assertEquals(await files(elsewhere), []);
   });
 });
 
