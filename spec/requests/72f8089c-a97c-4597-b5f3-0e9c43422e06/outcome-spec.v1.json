@@ -1,0 +1,85 @@
+{
+  "kind": "app",
+  "problemStatement": "Builders need the agreed spec of a Capture request to commit as their spec copy. Capture's outcome-spec export also carries the participants' names and emails and the agreer's details, so agents copy out the specification part by hand and check its hash with their own scripts. Hand edits have already broken copies: a stray version field was added to two, and one had a home path rewritten, so neither reproduces its agreed hash.",
+  "desiredOutcome": "A new version of @puddleworks/capture-spec with an export method that, for chosen agreed requests, writes each one's agreed specification exactly as agreed, with no participant details, plus a small record of its request id, version and specHash. It checks that each written file reproduces the agreed hash, and flags any personal detail inside the spec text without changing it.",
+  "scope": {
+    "in": [
+      "One or more agreed, building or released requests by number per run, at their latest agreed version or a named one",
+      "For each, a folder given by input holding outcome-spec.v<N>.json (the specification object only, as agreed, with no fields added) and a provenance record with request id, title, version, specHash and agreed date, with no names or emails",
+      "After writing, the file is read back and its canonical SHA-256 (keys sorted at every depth, compact JSON, as Capture hashes it) compared with the agreed specHash; a mismatch fails that request and leaves no file",
+      "A scan of the specification text for email addresses and home-folder paths, reported by field path, so the outcome owner can revise the spec instead of the copy being edited",
+      "The answer per request: written, unchanged (an identical file was already there), not agreed, or failed with the reason"
+    ],
+    "out": [
+      "Editing or redacting the spec text itself, which would break its hash",
+      "Changing Capture",
+      "Committing or pushing the files"
+    ]
+  },
+  "constraints": [
+    "Never writes a name or email from the participants or the agreement",
+    "Never changes a byte of the agreed specification's content",
+    "Writes only inside the folder given",
+    "Answered without calling any model",
+    "The package's README explains in plain language what it is for and how to use it, and significant decisions are recorded as ADRs in docs/adr/NNNN-title.md with Status, Context, Decision and Consequences; both are brought up to date in this version"
+  ],
+  "assumptions": [
+    "Recommended choice T775-1 (a): add it to capture-spec, which already reads agreed specs and their copies, rather than a new package or a change to Capture",
+    "Recommended choice T775-2 (a): personal details found inside the spec text are flagged, never removed, so every copy reproduces its agreed hash",
+    "Recommended choice T775-3 (a): the file layout matches what built repos already use, spec/requests/<request id>/outcome-spec.v<N>.json, when the folder given is a repo root"
+  ],
+  "acceptanceCriteria": [
+    {
+      "id": "AC1",
+      "text": "For a stand-in agreed request, the written outcome-spec file's canonical hash equals the agreed specHash, and it contains no participant name or email"
+    },
+    {
+      "id": "AC2",
+      "text": "The provenance record names the request id, version and specHash and holds no name or email"
+    },
+    {
+      "id": "AC3",
+      "text": "A stand-in whose stored content doesn't reproduce its agreed hash fails with both hashes, and no file is left"
+    },
+    {
+      "id": "AC4",
+      "text": "A spec whose text contains an email address or a home-folder path is written unchanged and reported with each field path where one was found"
+    },
+    {
+      "id": "AC5",
+      "text": "A request that isn't agreed answers 'not agreed' and writes nothing; running twice gives 'unchanged' the second time"
+    },
+    {
+      "id": "AC6",
+      "text": "Nothing is written outside the given folder"
+    },
+    {
+      "id": "AC7",
+      "text": "The README describes the export in plain language with a worked example, and an ADR records each recommended choice named in this spec"
+    }
+  ],
+  "recipe": {
+    "examples": [],
+    "pieces": [],
+    "whenEmpty": "",
+    "candidateExtensions": []
+  },
+  "effects": {
+    "kind": "write",
+    "changes": [
+      "Writes spec copies and provenance records into the folder given; nothing else"
+    ]
+  },
+  "risk": "low",
+  "complexity": "small",
+  "security": [
+    "Participant names and emails never leave Capture through it"
+  ],
+  "approvers": [
+    "Nobody else for the spec. Building needs the portfolio manager's admission, and any publish goes through the portfolio manager under Mark's rules."
+  ],
+  "environment": "The Desk's swamp repo, or wherever Capture's data and capture-spec are installed",
+  "operationalExpectations": [
+    "Run on demand when a request is handed to a builder; nothing is scheduled"
+  ]
+}
