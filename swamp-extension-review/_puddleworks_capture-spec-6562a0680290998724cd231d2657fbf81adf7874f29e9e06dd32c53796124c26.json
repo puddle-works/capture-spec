@@ -1,0 +1,82 @@
+{
+  "extension": "@puddleworks/capture-spec",
+  "version": "2026.12.26.1",
+  "reviewedAt": "2026-12-27T07:12:54Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "Reviewer model: Claude Opus 5.5. Reviews used, oldest first: rev-cs-f7820be.md (ISSUE, F1-F6), rev-cs-d795e78.md (ISSUE, N1-N2), rev-cs-8591c72.md (PASS, lows P1-P2) and rev-cs762-37f76d8.md (PASS, no findings); where none of them examined a dimension, the note says so and gives what I verified in the code at 37f76d8. Build: 37f76d82d99b3067547d582fd7ab30853c0377e4 (puck/capture-spec-762-v1 on main e839c96, the published 2026.12.10.1), content hash 6562a0680290998724cd231d2657fbf81adf7874f29e9e06dd32c53796124c26 from the coordinator's Y600 dry run. No secret, vault read or sensitive setting: specDirs is the only setting (capture_spec.ts:20-24). git runs through gitRead with clearEnv and only PATH and HOME (capture_spec.ts:631-656), so no caller GIT_DIR, GIT_WORK_TREE or other git variable reaches it; rev-cs-d795e78 N2 and its fix test, confirmed by rev-cs-8591c72 (mutant M20 caught). Because HOME is passed, git still reads the caller's own global git config; the reviews tested hostile repository config (textconv, smudge filter, fsmonitor, pager: none ran on the two git commands, rev-cs-f7820be (b)), not a global config."
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "pass",
+      "note": "Not examined by the reviews; verified in the code: capture_spec.ts has no logger or console call, so nothing is logged. Answers go only into the method's own record."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "pass",
+      "note": "rev-cs-f7820be F1, fixed and checked in rev-cs-d795e78: a malformed document gives the fixed reason 'not valid JSON' (capture_spec.ts:475-479) instead of the parser's message, which could quote a name; the test truncates a document after a name and checks both records. AC6: a missing file or unknown commit fails with the reason and stores nothing. A folder that is not a repository's top folder is refused with git's own answer (mustBeRepositoryTop, capture_spec.ts:666-691; rev-cs-8591c72 path-form tables)."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "Review runs under unshare -cn with --cached-only: 49/0 at f7820be, 52/0 at d795e78, 55/0 at 8591c72, 56/0 at 37f76d8. Mutants: 16 at f7820be (M3 and M13 survived, fixed as F2/F3), 21 at d795e78 (M20 survived, fixed as N2), 24 at 8591c72 (M23/M27 survived, fixed as P1 at eefb04a), and A-D at 37f76d8, where A, C and D are killed and B is equivalent on Linux git (rev-cs762-37f76d8 section 2). M5 (drop --no-textconv) stays equivalent on git 2.55. The upgrade is pinned by capture_spec_verify_test.ts:903-913."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pass",
+      "note": "Not examined by the reviews; verified in the code: run, verify and diff only read (Capture's records through readModelData, files with Deno.readTextFile, and git rev-parse/show), and each writes one new version of its own record (capture_spec.ts:858, 874-878, 894). A rerun on the same data gives the same answer."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "pass",
+      "note": "Hash rule checked independently in rev-cs-f7820be (a): canonical JSON without version and changeSummary, two independent recomputations equal the agreed hash, and the tests anchor it to Capture's real hash for #140 v3. diff takes only a full 40- or 64-hex commit (FULL_COMMIT, capture_spec.ts:323, used at :332) and runs git with a fixed argv, no shell (rev-cs-f7820be (b)). The default version is the highest agreed one (target, capture_spec.ts:447-468; F3 fixed and tested)."
+    },
+    {
+      "id": "resource-management",
+      "verdict": "issue",
+      "note": "low: not examined by the reviews; found in the code: gitRead awaits Deno.Command(...).output() with no time limit or kill (capture_spec.ts:631-656), so a git call that hangs holds the method open. For the local rev-parse and show calls this is unlikely; one path I did not test is a partial clone, where git show would fetch a missing blob from its promisor remote. File reads use Deno.readTextFile, so no handle stays open. Smallest fix: an AbortSignal timeout on the command, carried to the next version."
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "issue",
+      "note": "low: README.md:81 links docs/adr, but manifest.yaml additionalFiles lists only README.md, LICENSE and capture-spec.app-definition.json, so the ADR link is dead in the published package (raised as unverified in rev-cs-f7820be (g); confirmed in the manifest at 37f76d8). Visibility public agrees in manifest.yaml:7, ci.yml:30 and CLAUDE.md:66 (rev-cs762-37f76d8 section 3). The committed review JSON files are not packaged. Fix: ship docs/adr or link to the repository, carried to the next version."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "issue",
+      "note": "low: not examined by the reviews; found in the code and checked with a probe at 37f76d8 under unshare -cn: GlobalArgsSchema, RunArgsSchema, VerifyArgsSchema and DiffArgsSchema (capture_spec.ts:20-31, 310-340) are plain z.object with no .strict(), so unknown keys are dropped, not refused. A mistyped optional key changes the answer silently: {number: 762, verison: 2} parses as {number: 762}, so verify checks the latest agreed version, and {number: 762, fiel: \"/x\"} parses as {number: 762}, so verify hashes the Capture record instead of the file. Mistyped required keys are still refused. Fix: refuse unknown keys while still accepting the instance settings swamp adds to each call (the withSettings pattern), plus a test; carried to the next version."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Not examined by the reviews; verified in the code: result, verification and diff each have lifetime infinite and garbageCollection 20 (capture_spec.ts:826-847)."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "na: the spec requires a read-only package (\"Read-only\", spec/requests/e7b9a059-a00b-473f-97d4-1becb54b76cd/outcome-spec.v1.json:19; effects kind read, :65). run, verify and diff change nothing they inspect and each writes only its own record through swamp: result (capture_spec.ts:858), verification (:874-878) and diff (:894), none of which has an update or delete lifecycle."
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pass",
+      "note": "Before reading a copy, diff takes the real path of repo and refuses it unless git's own top folder (or a bare repository's git dir) is that path (mustBeRepositoryTop, capture_spec.ts:666-691), replacing the GIT_CEILING_DIRECTORIES check that a ':' in a parent name bypassed (rev-cs-d795e78 N1, fixed in rev-cs-8591c72, path forms tested by hand and in the P1 test at capture_spec_verify_test.ts:776-793). commit must be a full ID. P2 (repo given as <repo>/.git is now refused) is recorded as consistent with ADR 0003."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Not examined by the reviews; verified in the code: the methods write result/result, verification/verification and diff/diff; Capture is read from the instance named capture (capture_spec.ts:87-89); both workflows run capture-spec-model (workflows/*.yaml:32), as README.md:104 names it."
+    },
+    {
+      "id": "data-access",
+      "verdict": "issue",
+      "note": "low: run still copies agreement.agreedBy.name into its result record and line (capture_spec.ts:277-292, ItemSchema.agreedBy at :53). Read literally, the spec's constraint (outcome-spec.v1.json:20 and :71: names and emails are never copied into a record) covers that. rev-cs-f7820be F5, rev-cs-d795e78 and rev-cs-8591c72 record it as an open owner decision (Y555), not yet made. verify and diff store no names or emails: AC5's test and the F1 test check both records. Capture is read only through context.readModelData('capture', 'request'|'outcomeSpec')."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "pass",
+      "note": "Not examined by the reviews; verified in the code: the published version is 2026.12.10.1 (manifest.yaml at main e839c96); this build is 2026.12.26.1 in manifest.yaml:3 and model.version (capture_spec.ts:816), with one identity upgrade entry to 2026.12.26.1 (:818-825). GlobalArgsSchema is unchanged between e839c96 and 37f76d8 (git diff), so keeping every setting is correct. capture_spec_verify_test.ts:903-913 pins the version, the last toVersion and that settings come back unchanged."
+    }
+  ]
+}
