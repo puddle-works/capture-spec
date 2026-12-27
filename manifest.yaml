@@ -4,7 +4,7 @@ version: "2026.12.26.1"
 description: "Answer a Capture request number with its agreed specification version and hash, who agreed it and when, and whether each configured copy of the spec still matches; recompute a spec's canonical hash from Capture or a file, and list the fields a copy at a commit changes."
 repository: "https://github.com/puddle-works/capture-spec"
 license: MIT
-visibility: private
+visibility: public
 labels:
   - puddlerouter-recipe
   - effects-read
