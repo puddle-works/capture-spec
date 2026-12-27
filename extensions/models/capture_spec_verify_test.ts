@@ -773,6 +773,25 @@ Deno.test("a caller's GIT_DIR and GIT_WORK_TREE don't redirect diff to another r
   });
 });
 
+Deno.test("P1: the repository given with a trailing slash, or through a link, is still its top folder", async () => {
+  await withTempDir(async (dir) => {
+    const repo = `${dir}/repo`;
+    await Deno.mkdir(repo);
+    const commit = await repoWith(repo, "c.json", JSON.stringify(contentV3()));
+    await Deno.symlink(repo, `${dir}/link`);
+    for (const given of [`${repo}/`, `${dir}/link`, `${dir}/link/`]) {
+      useCapture([requestRecord()]);
+      const kinds = await behaviour.diff({
+        number: 140,
+        repo: given,
+        commit,
+        path: "c.json",
+      }).then((items) => items.map((i) => i.kind), (e) => [`failed: ${e}`]);
+      assertEquals(kinds, ["same"], given);
+    }
+  });
+});
+
 Deno.test("a plain folder inside a repository is not taken for that repository", async () => {
   await withTempDir(async (dir) => {
     const commit = await repoWith(dir, "c.json", JSON.stringify(contentV3()));
