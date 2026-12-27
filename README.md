@@ -163,11 +163,11 @@ commit or push anything.
 These promises hold as long as nothing else writes to the export folder while a
 run is in progress, and that includes another export, even of a different
 request. If another program swaps a folder or file there at just the wrong
-moment, a temp file, a copy of the spec, an empty folder or an empty lock file
-can be left outside the folder, cleaning up can remove something that program
-had just put in place, or the other export can fail. `export` doesn't defend
-against that, and the owner has accepted this limit: don't let anything else
-write to the folder during an export.
+moment, a temp file, a copy of the spec or its provenance record, an empty
+folder or an empty lock file can be left outside the folder, cleaning up can
+remove something that program had just put in place, or the other export can
+fail. `export` doesn't defend against that, and the owner has accepted this
+limit: don't let anything else write to the folder during an export.
 
 Worked example, exporting request #775 into a repository:
 
