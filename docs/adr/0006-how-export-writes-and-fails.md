@@ -109,7 +109,8 @@ already there, or how one bad request affects the others.
   request. For example:
   - A folder swapped for a link from the temp file's creation until after its
     hard link, then swapped back before cleanup, leaves the temp file and the
-    published copy outside the folder, with the spec's text in them.
+    published copy outside the folder, with the spec's or its provenance
+    record's text in them.
   - A folder swapped for a link and back between `makeInside`'s check of one
     folder and its making of the next leaves an empty folder outside, which
     `removeFolders` then misses. The same swap around the lock file's creation
