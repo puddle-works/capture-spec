@@ -850,6 +850,62 @@ Deno.test("AC6: a file missing from the commit fails with the reason and stores 
   });
 });
 
+/** Every file under `dir` with its SHA-256, to show nothing was written there. */
+async function filesUnder(dir: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const walk = async (d: string) => {
+    for await (const e of Deno.readDir(d)) {
+      const p = `${d}/${e.name}`;
+      if (e.isDirectory) await walk(p);
+      else {
+        const h = await crypto.subtle.digest("SHA-256", await Deno.readFile(p));
+        out[p.slice(dir.length)] = [...new Uint8Array(h)]
+          .map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+    }
+  };
+  await walk(dir);
+  return out;
+}
+
+Deno.test("R1: in a partial clone, diff fetches nothing, writes nothing and says why", async () => {
+  await withTempDir(async (dir) => {
+    const src = `${dir}/src`;
+    await Deno.mkdir(src);
+    const commit = await repoWith(src, "c.json", JSON.stringify(contentV3()));
+    await git(src, "config", "uploadpack.allowFilter", "true");
+    await git(
+      dir,
+      "clone",
+      "-q",
+      "--template=",
+      "--filter=blob:none",
+      "--no-checkout",
+      `file://${src}`,
+      "pc",
+    );
+    const objects = `${dir}/pc/.git/objects`;
+    const before = await filesUnder(objects);
+    const { writes, ctx } = context();
+    const error = await assertRejects(() =>
+      model.methods.diff.execute(
+        { number: 140, repo: `${dir}/pc`, commit, path: "c.json" },
+        ctx,
+      )
+    );
+    assertStringIncludes((error as Error).message, "not stored in");
+    assertEquals(writes, []);
+    assertEquals(await filesUnder(objects), before);
+    // Control: plain git in the same clone does fetch the missing file.
+    await git(`${dir}/pc`, "show", `${commit}:c.json`);
+    assert(
+      Object.keys(await filesUnder(objects)).length >
+        Object.keys(before).length,
+      "control: git fetches into the clone",
+    );
+  });
+});
+
 Deno.test("a folder that is not a git repository fails and stores nothing", async () => {
   await withTempDir(async (dir) => {
     const { writes, ctx } = context();

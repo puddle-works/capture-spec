@@ -3,7 +3,8 @@
 ## Status
 
 Accepted, 26 Dec 2026, for version 2026.12.26.1. These are choices made while
-building Capture request #762, where its spec doesn't say.
+building Capture request #762, where its spec doesn't say. Amended 27 Dec 2026
+(review R1): git never fetches a missing object.
 
 ## Context
 
@@ -45,6 +46,13 @@ failures.
   path, so a plain folder inside a repository is refused. This replaced an
   earlier GIT_CEILING_DIRECTORIES guard, which splits on ":" and so let a plain
   folder through when a folder name above it held a colon.
+- **git never fetches a missing object** (review R1). In a partial clone, such
+  as one made with `--filter=blob:none`, `git show` would otherwise fetch the
+  file from the clone's remote: that writes new objects into the repository,
+  reaches the network with the caller's own git settings, and can run a command
+  the repository's config names. git runs with `GIT_NO_LAZY_FETCH=1`, so a file
+  the repository doesn't hold stops the run with "not stored in", and nothing
+  is written.
 - **Fields are matched by key in objects and by position in lists.** A value
   whose type differs is listed at its own path. Paths read like
   `acceptanceCriteria[1].text` and `scope.in[5]`. Each value is stored as its
@@ -56,6 +64,12 @@ failures.
 ## Consequences
 
 - The tests need `--allow-run=git`. The Makefile, CI and README say so.
+- git must be 2.44 or newer, the first to honour `GIT_NO_LAZY_FETCH`. An older
+  git ignores it and would still fetch; a test diffs a real blobless clone and
+  fails if anything is written.
+- A copy in a partial clone that lacks the file can't be compared until the
+  person fetches it themselves, for example with `git fetch` or by checking the
+  commit out.
 - An item inserted in the middle of a list shows that position and every later
   one as different. Matching list items by content would hide reorderings, which
   also change the hash, so position is the honest answer.

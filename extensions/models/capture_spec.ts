@@ -627,6 +627,9 @@ function differences(
  * Run git read-only in a repository; the output, or why it failed. Only
  * PATH and HOME reach git from the caller's environment, so no GIT_DIR,
  * GIT_WORK_TREE or other git setting can point it at another repository.
+ * GIT_NO_LAZY_FETCH stops a partial clone fetching a missing object from its
+ * remote, which would write to the repository and reach the network (review
+ * R1; git 2.44 or newer).
  */
 async function gitRead(
   repo: string,
@@ -642,6 +645,7 @@ async function gitRead(
       env: {
         PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin",
         ...(home === undefined ? {} : { HOME: home }),
+        GIT_NO_LAZY_FETCH: "1",
       },
       stdin: "null",
       stdout: "piped",
@@ -718,8 +722,13 @@ async function copyAt(args: DiffArgs): Promise<string> {
     `${args.commit}:${args.path}`,
   ]);
   if (!copy.ok) {
+    // git names a path the commit lacks; any other failure here is an object
+    // this repository doesn't hold, as in a partial clone, which diff never
+    // fetches.
     throw new Error(
-      `${args.path} is not in commit ${args.commit} (${copy.error}).`,
+      copy.error.includes("does not exist in")
+        ? `${args.path} is not in commit ${args.commit} (${copy.error}).`
+        : `${args.path} at commit ${args.commit} is not stored in ${args.repo}, and diff never fetches it (${copy.error}).`,
     );
   }
   return copy.text;

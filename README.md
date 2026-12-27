@@ -74,7 +74,13 @@ item inserted in the middle of a list shows every later item as changed.
 `verify` and `diff` stop with the reason, and store nothing, when the
 request, the version, the file, the commit or the path doesn't exist, or
 when `repo` is a plain folder inside a repository rather than the
-repository itself. What
+repository itself.
+
+`diff` never downloads anything. In a partial clone (one made with
+`--filter`, which leaves some files on the server until they're needed), a
+file the clone doesn't hold yet stops `diff` with "not stored in", instead of
+git quietly fetching it into your repository. Fetch it yourself first, for
+example by checking that commit out. This needs git 2.44 or newer. What
 they store holds hashes, field paths and spec text only: never the names or
 emails of the people on a request or an outcome-spec document.
 
@@ -97,6 +103,13 @@ is kept as agreed in
 - Entry point: workflow `@puddleworks/capture-spec` in
   `workflows/workflow-capture-spec.yaml`
 - Delivery method: `packaged_script`
+
+Known limits, carried from the review of 2026.12.10.1 to a later version:
+
+- **CS-1:** the spec's default for `specDirs`, `~/dev/builder-workbench/specs`,
+  isn't applied. `specDirs` must be given when the model is created.
+- **CS-3:** no test checks the recipe workflow's pattern against the agreed
+  phrases.
 
 Create the model instance the workflow runs:
 
