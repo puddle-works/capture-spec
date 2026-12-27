@@ -97,18 +97,32 @@ already there, or how one bad request affects the others.
 - Deno offers no way to create or link a file relative to an opened folder, so a
   folder swapped for a link by another process at the wrong moment can still let
   one of this run's files appear outside for an instant. A file published
-  outside is found by the check after linking and removed. A temp file created
-  through a swapped folder can't be linked from the checked one, so the request
-  fails. If the folder is swapped back before the run looks again, that temp
-  file can be left where the link led, and the answer can't name it. Closing
-  this fully needs folder-relative file calls.
-- **Accepted limit: no other writer during a run.** The two races left need
-  someone else to be writing to the export folder while a run is in progress: a
-  folder swapped for a link and back while a temp file is being created, and a
-  file swapped in between cleanup's inode check and its removal by name. The
-  first can leave a temp file outside the folder; the second can remove the file
-  that was swapped in. `export` doesn't defend against another writer, and the
-  owner has accepted this (Y577 a).
+  outside is found by the check after linking and removed, unless the folder is
+  swapped back first. A temp file created through a swapped folder can't be
+  linked from the checked one, so the request fails. If the folder is swapped
+  back before the run looks again, that temp file can be left where the link
+  led, and the answer can't name it. Closing this fully needs folder-relative
+  file calls.
+- **Accepted limit: no other writer during a run.** The races left all need
+  someone else to be writing to the export folder while a run is in progress.
+  Another export counts, even of a different request, since the lock is per
+  request. For example:
+  - A folder swapped for a link from the temp file's creation until after its
+    hard link, then swapped back before cleanup, leaves the temp file and the
+    published copy outside the folder, with the spec's text in them.
+  - A folder swapped for a link and back between `makeInside`'s check of one
+    folder and its making of the next leaves an empty folder outside, which
+    `removeFolders` then misses. The same swap around the lock file's creation
+    leaves an empty `export.lock` outside.
+  - A file or folder swapped in between a check and its removal by name is
+    removed: in cleanup after its inode check, in `removeFolders` after its
+    check that the name is still a folder, and at `export.lock`, which is
+    removed by name with no check.
+  - A failed export that removes the empty `spec/requests` folder it made can
+    make another export, which had just found that folder there, fail.
+
+  `export` doesn't defend against another writer, and the owner has accepted
+  this (Y577 a).
 - An interrupted run can leave a `*.tmp` file next to the copy, never a
   half-written file under the real name.
 - Files are written with the process's default permissions. `export` doesn't

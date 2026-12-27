@@ -154,18 +154,20 @@ holds it. In the spec itself only emails and home-folder paths are
 recognised. A person's name written as plain words isn't, so keep names out
 of specs.
 
-It writes only inside the folder you give. It refuses a request id that
-isn't a plain folder name, and a folder on the way that is a link leading
-outside. Each file is checked again after it is written, and taken back if
-a folder was swapped for a link meanwhile. It doesn't commit or push
-anything.
+It writes only inside the folder you give. It refuses a request id that isn't a
+plain folder name, and a folder on the way that is a link leading outside. Each
+file is checked again after it is written, and taken back if a folder was
+swapped for a link meanwhile, unless it was swapped back first. It doesn't
+commit or push anything.
 
 These promises hold as long as nothing else writes to the export folder while a
-run is in progress. If another program swaps a folder or file there at just the
-wrong moment, a temp file can be left outside the folder, or cleaning up can
-remove a file that program had just put in place. `export` doesn't defend
-against that, and the owner has accepted this limit: don't let anything else
-write to the folder during an export.
+run is in progress, and that includes another export, even of a different
+request. If another program swaps a folder or file there at just the wrong
+moment, a temp file, a copy of the spec or an empty folder can be left outside
+the folder, cleaning up can remove something that program had just put in place,
+or the other export can fail. `export` doesn't defend against that, and the
+owner has accepted this limit: don't let anything else write to the folder
+during an export.
 
 Worked example, exporting request #775 into a repository:
 
