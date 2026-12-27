@@ -629,7 +629,7 @@ function differences(
  * GIT_WORK_TREE or other git setting can point it at another repository.
  * GIT_NO_LAZY_FETCH stops a partial clone fetching a missing object from its
  * remote, which would write to the repository and reach the network (review
- * R1; git 2.44 or newer).
+ * R1). Only git 2.44 or newer honours it, so diff checks the version first.
  */
 async function gitRead(
   repo: string,
@@ -694,7 +694,39 @@ async function mustBeRepositoryTop(
   if (top !== real) throw refuse(`git found ${top}`);
 }
 
-/** The copy's text at a commit, read with git show. Throws with the reason. */
+/**
+ * Refuse a git older than 2.44, which ignores GIT_NO_LAZY_FETCH and so would
+ * fetch into a partial clone (review C1). Asked before any other git call.
+ */
+async function mustBeNewEnoughGit(repo: string): Promise<void> {
+  const version = await gitRead(repo, ["version"]);
+  if (!version.ok) throw new Error(`cannot run git (${version.error}).`);
+  const found = version.text.trim().replace(/^git version /, "");
+  const m = /^(\d+)\.(\d+)/.exec(found);
+  const major = Number(m?.[1]);
+  const minor = Number(m?.[2]);
+  if (!(major > 2 || (major === 2 && minor >= 44))) {
+    throw new Error(
+      `diff needs git 2.44 or newer, so it never fetches (found ${found}).`,
+    );
+  }
+}
+
+/** Whether the repository's own config marks it as a partial clone. */
+async function isPartialClone(repo: string): Promise<boolean> {
+  const config = await gitRead(repo, [
+    "config",
+    "--local",
+    "--get-regexp",
+    "^(extensions\\.partialclone|remote\\..*\\.promisor)$",
+  ]);
+  return config.ok && config.text.trim() !== "";
+}
+
+/**
+ * The copy's text at a commit, read with git cat-file, which runs no log,
+ * diff or signature code (review C3). Throws with the reason.
+ */
 async function copyAt(args: DiffArgs): Promise<string> {
   let real: string;
   try {
@@ -702,6 +734,7 @@ async function copyAt(args: DiffArgs): Promise<string> {
   } catch (error) {
     throw new Error(`${args.repo}: ${reason(error)}`);
   }
+  await mustBeNewEnoughGit(args.repo);
   await mustBeRepositoryTop(args.repo, real);
   const exists = await gitRead(args.repo, [
     "rev-parse",
@@ -717,21 +750,45 @@ async function copyAt(args: DiffArgs): Promise<string> {
     );
   }
   const copy = await gitRead(args.repo, [
-    "show",
-    "--no-textconv",
+    "cat-file",
+    "blob",
     `${args.commit}:${args.path}`,
   ]);
-  if (!copy.ok) {
-    // git names a path the commit lacks; any other failure here is an object
-    // this repository doesn't hold, as in a partial clone, which diff never
-    // fetches.
+  if (copy.ok) return copy.text;
+  if (
+    copy.error.includes("does not exist in") ||
+    copy.error.includes("exists on disk, but not in")
+  ) {
+    // git found no such path in the commit's folders, which a partial clone
+    // may not hold.
     throw new Error(
-      copy.error.includes("does not exist in")
-        ? `${args.path} is not in commit ${args.commit} (${copy.error}).`
-        : `${args.path} at commit ${args.commit} is not stored in ${args.repo}, and diff never fetches it (${copy.error}).`,
+      await isPartialClone(args.repo)
+        ? `${args.path} is not in commit ${args.commit}, or this partial clone doesn't hold it (${copy.error}).`
+        : `${args.path} is not in commit ${args.commit} (${copy.error}).`,
     );
   }
-  return copy.text;
+  // The path is in the commit but isn't a file git holds: a folder, a
+  // submodule link, or a file this repository doesn't store, as in a partial
+  // clone, which diff never fetches.
+  const entry = await gitRead(args.repo, [
+    "--literal-pathspecs",
+    "ls-tree",
+    "-z",
+    args.commit,
+    "--",
+    args.path,
+  ]);
+  const type = entry.ok ? entry.text.split(" ")[1] : undefined;
+  if (type === "tree" || type === "commit") {
+    throw new Error(
+      `${args.path} at commit ${args.commit} is not a file (it is a ${
+        type === "tree" ? "folder" : "submodule link"
+      }; ${copy.error}).`,
+    );
+  }
+  throw new Error(
+    `${args.path} at commit ${args.commit} is not stored in ${args.repo}, and diff never fetches it (${copy.error}).`,
+  );
 }
 
 /** One line's text for a value, short enough to read. */
@@ -740,7 +797,7 @@ function shown(value: unknown): string {
 }
 
 /**
- * Compare a copy of a request's spec, read with git show at a full commit
+ * Compare a copy of a request's spec, read with git at a full commit
  * ID, with the live agreed spec, listing each differing field.
  */
 export async function diff(args: DiffArgs): Promise<DiffItem[]> {
@@ -890,7 +947,7 @@ export const model = {
     },
     diff: {
       description:
-        "Read a copy of a request's spec with git show at a full commit ID and list each field that differs from the live agreed spec, with both values.",
+        "Read a copy of a request's spec with git at a full commit ID and list each field that differs from the live agreed spec, with both values.",
       arguments: DiffArgsSchema,
       execute: async (args: DiffArgs, context: MethodContext) => {
         useContextReader(context);

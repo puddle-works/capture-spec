@@ -906,6 +906,222 @@ Deno.test("R1: in a partial clone, diff fetches nothing, writes nothing and says
   });
 });
 
+/** The real git's path, found on PATH. */
+async function realGit(): Promise<string> {
+  for (const d of (Deno.env.get("PATH") ?? "").split(":")) {
+    try {
+      if ((await Deno.stat(`${d}/git`)).isFile) return `${d}/git`;
+    } catch { /* not here */ }
+  }
+  throw new Error("no git on PATH");
+}
+
+/**
+ * Run `fn` with testdata/stub-git/git first on PATH and HOME set to `dir`.
+ * The stub answers `git version` with `version`, logs each call's first
+ * argument to the returned log file, and hands every other call to the real
+ * git. The test command allows running the stub by its path.
+ */
+async function withStubGit<T>(
+  dir: string,
+  version: string,
+  fn: (log: string) => Promise<T>,
+): Promise<T> {
+  const bin = new URL("testdata/stub-git", HERE).pathname;
+  const log = `${dir}/stub-git-calls`;
+  await Deno.writeTextFile(log, "");
+  await Deno.writeTextFile(`${dir}/stub-git-version`, `${version}\n`);
+  await Deno.writeTextFile(`${dir}/stub-git-real`, await realGit());
+  const saved = ["PATH", "HOME"].map((k) => Deno.env.get(k));
+  Deno.env.set("PATH", `${bin}:${saved[0] ?? "/usr/bin:/bin"}`);
+  Deno.env.set("HOME", dir);
+  try {
+    return await fn(log);
+  } finally {
+    ["PATH", "HOME"].forEach((k, i) =>
+      saved[i] === undefined ? Deno.env.delete(k) : Deno.env.set(k, saved[i]!)
+    );
+  }
+}
+
+Deno.test("C1: diff refuses a git older than 2.44 before any other git call, and stores nothing", async () => {
+  for (
+    const [version, found] of [
+      ["git version 2.43.0", "2.43.0"],
+      ["git version 2.39.5 (Apple Git-154)", "2.39.5 (Apple Git-154)"],
+      ["git version 1.99.9", "1.99.9"],
+      ["no version here", "no version here"],
+    ]
+  ) {
+    await withTempDir(async (dir) => {
+      const repo = `${dir}/repo`;
+      await Deno.mkdir(repo);
+      const commit = await repoWith(
+        repo,
+        "c.json",
+        JSON.stringify(contentV3()),
+      );
+      const { writes, ctx } = context();
+      await withStubGit(dir, version, async (log) => {
+        const error = await assertRejects(() =>
+          model.methods.diff.execute(
+            { number: 140, repo, commit, path: "c.json" },
+            ctx,
+          )
+        );
+        assertStringIncludes((error as Error).message, "needs git 2.44");
+        assertStringIncludes((error as Error).message, found);
+        assertEquals(await Deno.readTextFile(log), "version\n", version);
+      });
+      assertEquals(writes, [], version);
+    });
+  }
+});
+
+Deno.test("C1: git 2.44.0 or any newer version is accepted, with or without a suffix", async () => {
+  for (
+    const version of [
+      "git version 2.44.0",
+      "git version 2.45.1.windows.1",
+      "git version 3.0.0",
+    ]
+  ) {
+    await withTempDir(async (dir) => {
+      const repo = `${dir}/repo`;
+      await Deno.mkdir(repo);
+      const commit = await repoWith(
+        repo,
+        "c.json",
+        JSON.stringify(contentV3()),
+      );
+      await withStubGit(dir, version, async (log) => {
+        useCapture([requestRecord()]);
+        const kinds = await behaviour.diff({
+          number: 140,
+          repo,
+          commit,
+          path: "c.json",
+        }).then((items) => items.map((i) => i.kind), (e) => [`failed: ${e}`]);
+        assertEquals(kinds, ["same"], version);
+        assertEquals(
+          (await Deno.readTextFile(log)).split("\n")[0],
+          "version",
+          version,
+        );
+      });
+    });
+  }
+});
+
+Deno.test("C2: a file on disk but not in the commit is not in the commit, with no talk of partial clones", async () => {
+  await withTempDir(async (dir) => {
+    const commit = await repoWith(dir, "c.json", "{}");
+    await Deno.writeTextFile(`${dir}/later.json`, "{}");
+    const { writes, ctx } = context();
+    const error = await assertRejects(() =>
+      model.methods.diff.execute(
+        { number: 140, repo: dir, commit, path: "later.json" },
+        ctx,
+      )
+    );
+    const message = (error as Error).message;
+    assertStringIncludes(message, `later.json is not in commit ${commit}`);
+    assert(!message.includes("not stored"), message);
+    assert(!message.includes("partial clone"), message);
+    assertEquals(writes, []);
+  });
+});
+
+Deno.test("C2: in a partial clone without trees, a path in the commit is not called missing for sure", async () => {
+  await withTempDir(async (dir) => {
+    const src = `${dir}/src`;
+    await Deno.mkdir(src);
+    const commit = await repoWith(src, "c.json", JSON.stringify(contentV3()));
+    await git(src, "config", "uploadpack.allowFilter", "true");
+    await git(
+      dir,
+      "clone",
+      "-q",
+      "--template=",
+      "--filter=tree:0",
+      "--no-checkout",
+      `file://${src}`,
+      "pc",
+    );
+    const objects = `${dir}/pc/.git/objects`;
+    const before = await filesUnder(objects);
+    const { writes, ctx } = context();
+    const error = await assertRejects(() =>
+      model.methods.diff.execute(
+        { number: 140, repo: `${dir}/pc`, commit, path: "c.json" },
+        ctx,
+      )
+    );
+    assertStringIncludes(
+      (error as Error).message,
+      `c.json is not in commit ${commit}, or this partial clone doesn't hold it`,
+    );
+    assertEquals(writes, []);
+    assertEquals(await filesUnder(objects), before);
+  });
+});
+
+Deno.test("C3: a path naming a folder or a signed gitlink is not a file, and runs no program from the repository's config", async () => {
+  await withTempDir(async (dir) => {
+    const repo = `${dir}/repo`;
+    await Deno.mkdir(repo);
+    await repoWith(repo, "d/c.json", JSON.stringify(contentV3()));
+    // A commit object carrying a signature header, which `git show` would
+    // hand to gpg.program when log.showSignature is set.
+    const tree = await git(repo, "rev-parse", "HEAD^{tree}");
+    const signed = [
+      `tree ${tree}`,
+      "author Test <test@example.invalid> 1700000000 +0000",
+      "committer Test <test@example.invalid> 1700000000 +0000",
+      "gpgsig -----BEGIN PGP SIGNATURE-----",
+      " ",
+      " iQEzBAABCAAdFiEE",
+      " -----END PGP SIGNATURE-----",
+      "",
+      "signed",
+      "",
+    ].join("\n");
+    const file = `${dir}/signed.txt`;
+    await Deno.writeTextFile(file, signed);
+    const sig = await git(repo, "hash-object", "-t", "commit", "-w", file);
+    await git(
+      repo,
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${sig},sub`,
+    );
+    await git(repo, "commit", "-q", "--no-verify", "-m", "gitlink");
+    const commit = await git(repo, "rev-parse", "HEAD");
+    const marker = `${dir}/gpg-ran`;
+    await Deno.writeTextFile(
+      `${dir}/gpg.sh`,
+      `#!/bin/sh\ntouch '${marker}'\nexit 1\n`,
+    );
+    await Deno.chmod(`${dir}/gpg.sh`, 0o755);
+    await git(repo, "config", "log.showSignature", "true");
+    await git(repo, "config", "gpg.program", `${dir}/gpg.sh`);
+    for (const path of ["sub", "d"]) {
+      const { writes, ctx } = context();
+      const error = await assertRejects(() =>
+        model.methods.diff.execute({ number: 140, repo, commit, path }, ctx)
+      );
+      assertStringIncludes(
+        (error as Error).message,
+        `${path} at commit ${commit} is not a file`,
+      );
+      assertEquals(writes, [], path);
+    }
+    const ran = await Deno.stat(marker).then(() => true, () => false);
+    assertEquals(ran, false, "gpg.program ran");
+  });
+});
+
 Deno.test("a folder that is not a git repository fails and stores nothing", async () => {
   await withTempDir(async (dir) => {
     const { writes, ctx } = context();

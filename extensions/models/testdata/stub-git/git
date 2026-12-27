@@ -1,0 +1,12 @@
+#!/bin/sh
+# Test stub for the C1 tests: a git that reports the version written in
+# $HOME/stub-git-version. It logs each call's first argument to
+# $HOME/stub-git-calls and hands every other call to the git named in
+# $HOME/stub-git-real. The tests put this folder first on PATH, and the test
+# command allows running this file by its path.
+echo "$1" >> "$HOME/stub-git-calls"
+if [ "$1" = version ]; then
+  cat "$HOME/stub-git-version"
+  exit 0
+fi
+exec "$(cat "$HOME/stub-git-real")" "$@"

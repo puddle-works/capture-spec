@@ -4,7 +4,9 @@
 
 Accepted, 26 Dec 2026, for version 2026.12.26.1. These are choices made while
 building Capture request #762, where its spec doesn't say. Amended 27 Dec 2026
-(review R1): git never fetches a missing object.
+(review R1): git never fetches a missing object. Amended again 27 Dec 2026
+(review C1–C3): diff refuses a git older than 2.44, reads with `git cat-file`,
+and words a missing path in a partial clone with care.
 
 ## Context
 
@@ -28,13 +30,13 @@ failures.
   it.
 - **Failures stop the run and store nothing.** They are an unknown request, a
   version the request doesn't have, a missing or unreadable file, a folder that
-  isn't a git repository, an unknown commit, and a path that isn't in the
-  commit. Each error names what was missing.
+  isn't a git repository, an unknown commit, a path that isn't in the commit,
+  and a path that names a folder or a submodule link rather than a file. Each error names what was missing.
 - **Content that can't be used is a verdict.** A file or copy that isn't JSON,
   isn't an object, or holds no specification is answered "unreadable" with the
   reason. For text that isn't JSON the reason is always "not valid JSON": the
   parser's own message quotes part of the text, which could be a name.
-- **The copy is read with `git show --no-textconv <commit>:<path>`,** after
+- **The copy is read with `git cat-file blob <commit>:<path>`,** after
   `git rev-parse --verify --quiet <commit>^{commit}` tells an unknown commit
   from a missing path. Only full 40- or 64-character lowercase commit IDs are
   accepted, so a branch name or short ID can't silently point somewhere else.
@@ -45,14 +47,32 @@ failures.
   `rev-parse --show-toplevel` (or `--absolute-git-dir`) must name that same real
   path, so a plain folder inside a repository is refused. This replaced an
   earlier GIT_CEILING_DIRECTORIES guard, which splits on ":" and so let a plain
-  folder through when a folder name above it held a colon.
+  folder through when a folder name above it held a colon. `cat-file` runs no
+  log, diff or signature code (review C3): `git show` did, so a path naming a
+  gitlink to a signed commit let a repository that sets `log.showSignature`
+  and `gpg.program` run that program. A path naming a folder or a submodule
+  link is refused as "not a file", which `git ls-tree` tells apart from a
+  file the repository doesn't store.
 - **git never fetches a missing object** (review R1). In a partial clone, such
-  as one made with `--filter=blob:none`, `git show` would otherwise fetch the
+  as one made with `--filter=blob:none`, git would otherwise fetch the
   file from the clone's remote: that writes new objects into the repository,
   reaches the network with the caller's own git settings, and can run a command
   the repository's config names. git runs with `GIT_NO_LAZY_FETCH=1`, so a file
   the repository doesn't hold stops the run with "not stored in", and nothing
   is written.
+- **diff refuses a git older than 2.44** (review C1). Only git 2.44 and newer
+  honour `GIT_NO_LAZY_FETCH`, so before any other git call diff runs
+  `git version` and stops with "diff needs git 2.44 or newer" below that, or
+  when it can't read the version. Suffixes such as `.windows.1` and
+  `(Apple Git-154)` are allowed.
+- **A missing path in a partial clone is worded with care** (review C2). git
+  says "does not exist in" both for a path the commit lacks and, in a clone
+  made with `--filter=tree:0`, for one whose folder the clone doesn't hold. When
+  the repository's own config marks it as a partial clone
+  (`extensions.partialClone` or a `remote.<name>.promisor`), the error says the
+  path "is not in commit …, or this partial clone doesn't hold it". git's
+  "exists on disk, but not in" (a file committed later) also means the path is
+  not in the commit.
 - **Fields are matched by key in objects and by position in lists.** A value
   whose type differs is listed at its own path. Paths read like
   `acceptanceCriteria[1].text` and `scope.in[5]`. Each value is stored as its
@@ -63,9 +83,11 @@ failures.
 
 ## Consequences
 
-- The tests need `--allow-run=git`. The Makefile, CI and README say so.
-- git must be 2.44 or newer, the first to honour `GIT_NO_LAZY_FETCH`. An older
-  git ignores it and would still fetch; a test diffs a real blobless clone and
+- The tests need `--allow-run=git` plus the path of the stub git in
+  `extensions/models/testdata/stub-git/`. The Makefile, CI and README say so.
+- diff refuses git older than 2.44, such as the 2.39 that Debian 12 and Apple
+  ship. A test with a stub git checks that 2.43.0 is refused before any other
+  git call and that 2.44.0 is accepted; another diffs a real blobless clone and
   fails if anything is written.
 - A copy in a partial clone that lacks the file can't be compared until the
   person fetches it themselves, for example with `git fetch` or by checking the

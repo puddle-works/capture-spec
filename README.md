@@ -51,7 +51,7 @@ Had someone edited the file, the line would read `#762 version 1:
 mismatch, agreed hash b093…55b8, recomputed hash …` with the new hash.
 
 **`diff`** reads a copy of the spec from a git repository at a full commit
-ID, with `git show`, and lists each field that differs from the agreed spec,
+ID, with `git cat-file`, and lists each field that differs from the agreed spec,
 with both values. Say a repository's copy at commit `4f1c…` (all 40
 characters) changed the text of the second acceptance criterion and added a
 sixth scope item:
@@ -74,13 +74,18 @@ item inserted in the middle of a list shows every later item as changed.
 `verify` and `diff` stop with the reason, and store nothing, when the
 request, the version, the file, the commit or the path doesn't exist, or
 when `repo` is a plain folder inside a repository rather than the
-repository itself.
+repository itself, or when `path` names a folder or a submodule link rather
+than a file.
 
-`diff` never downloads anything. In a partial clone (one made with
-`--filter`, which leaves some files on the server until they're needed), a
-file the clone doesn't hold yet stops `diff` with "not stored in", instead of
-git quietly fetching it into your repository. Fetch it yourself first, for
-example by checking that commit out. This needs git 2.44 or newer. What
+`diff` never downloads anything. It needs git 2.44 or newer and refuses an
+older git with "diff needs git 2.44 or newer", because an older git would
+fetch. In a partial clone (one made with `--filter`, which leaves some files
+on the server until they're needed), a file the clone doesn't hold yet stops
+`diff` with "not stored in", instead of git quietly fetching it into your
+repository. A partial clone that doesn't hold the commit's folders either
+(`--filter=tree:0`) can't tell a missing path from one it doesn't hold, so
+`diff` says the path "is not in commit …, or this partial clone doesn't hold
+it". Fetch it yourself first, for example by checking that commit out. What
 they store holds hashes, field paths and spec text only: never the names or
 emails of the people on a request or an outcome-spec document.
 
@@ -129,11 +134,13 @@ Test it:
 ```bash
 DENO=$(swamp doctor extensions --json | jq -r '.denoPath')
 $DENO check extensions/models/capture_spec.ts
-$DENO test --allow-read --allow-write --allow-env --allow-run=git extensions/models/
+$DENO test --allow-read --allow-write --allow-env --allow-run=git,extensions/models/testdata/stub-git/git extensions/models/
 ```
 
-The tests need `--allow-run=git` because `diff` reads copies with git; the
-tests make their own throwaway repositories and use no network.
+The tests need `--allow-run=git` because `diff` reads copies with git, plus
+the path of a stub git (`extensions/models/testdata/stub-git/git`), which two
+tests put first on PATH to check that `diff` refuses a git older than 2.44.
+The tests make their own throwaway repositories and use no network.
 
 CI (`.github/workflows/ci.yml`) runs the tests and a publish dry run. The
 dry run needs two repository secrets, `SWAMP_API_KEY` and
